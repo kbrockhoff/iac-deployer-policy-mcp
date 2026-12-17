@@ -3,11 +3,14 @@
 import argparse
 import sys
 from pathlib import Path
+from typing import Annotated, Any
 
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
+from pydantic import Field
 
-from iac_deployer_policy import __version__
+from iac_deployer_policy import __version__, tools
 from iac_deployer_policy.config import DB_ENV_VAR, default_db_path
 from iac_deployer_policy.db import PermissionStore, SchemaVersionError, connect
 
@@ -43,6 +46,81 @@ def create_server(store: PermissionStore) -> FastMCP:
             }
             for p in store.list_providers()
         ]
+
+    ResourceArg = Annotated[
+        str,
+        Field(
+            description="Terraform resource type, e.g. 'aws_s3_bucket'. Prefix with 'data.' "
+            "for a data source, e.g. 'data.aws_iam_policy_document'."
+        ),
+    ]
+    ProviderArg = Annotated[str, Field(description="Provider short name from list_providers.")]
+    VersionArg = Annotated[
+        str | None,
+        Field(description="Provider release, e.g. '6.75.0'. Defaults to the latest ingested."),
+    ]
+
+    @mcp.tool(annotations=read_only)
+    def get_resource_permissions(
+        resource_type: ResourceArg,
+        phase: Annotated[
+            tools.PhaseName,
+            Field(
+                description="plan (refresh: read), apply (read+create+update) or destroy "
+                "(read+delete); or a single operation."
+            ),
+        ] = "apply",
+        provider: ProviderArg = "aws",
+        version: VersionArg = None,
+        include_conditional: Annotated[
+            bool,
+            Field(description="Include actions needed only when certain arguments are set."),
+        ] = True,
+    ) -> dict[str, Any]:
+        """IAM actions a Terraform deployer needs for one resource type in a lifecycle phase.
+
+        Returns required_actions (always needed), conditional_actions (action -> the
+        arguments that trigger it) and per-action details: operations, ARN patterns for
+        scoping Resource, supported condition keys, confidence and the AWS SDK calls in
+        the provider that need the action.
+        """
+        try:
+            return tools.get_resource_permissions(
+                store,
+                resource_type,
+                phase,
+                provider=provider,
+                version=version,
+                include_conditional=include_conditional,
+            )
+        except tools.ToolInputError as exc:
+            raise ToolError(str(exc)) from None
+
+    @mcp.tool(annotations=read_only)
+    def explain_permission(
+        action: Annotated[str, Field(description="IAM action, e.g. 's3:PutBucketPolicy'.")],
+        resource_type: ResourceArg,
+        phase: Annotated[
+            tools.PhaseName | None,
+            Field(description="Limit to one phase or operation; default: all operations."),
+        ] = None,
+        provider: ProviderArg = "aws",
+        version: VersionArg = None,
+    ) -> dict[str, Any]:
+        """Explain why a resource type needs an IAM action.
+
+        For each operation that needs it: whether it is always required or only when
+        certain arguments are set (with their schema flags), the provider's AWS SDK calls
+        that require it with source locations, how each call maps to the action
+        (catalog operation map or same-name fallback), provenance and confidence.
+        Returns needed=false when the action is not needed.
+        """
+        try:
+            return tools.explain_permission(
+                store, action, resource_type, phase, provider=provider, version=version
+            )
+        except tools.ToolInputError as exc:
+            raise ToolError(str(exc)) from None
 
     return mcp
 
