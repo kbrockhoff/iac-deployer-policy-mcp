@@ -1,0 +1,56 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01MA314NHG99E5D9H73Z25S6A1",
+  "strategy": "manual-commit",
+  "branch": "feat/mvp-aws",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "pyproject.toml",
+    "src/iac_deployer_policy/db/connection.py",
+    "src/iac_deployer_policy/db/migrations/0007_permission_scoping.sql",
+    "src/iac_deployer_policy/db/models.py",
+    "src/iac_deployer_policy/db/store.py",
+    "src/iac_deployer_policy/ingest/aws/__init__.py",
+    "src/iac_deployer_policy/ingest/aws/rules.py",
+    "src/iac_deployer_policy/ingest/aws/rules.yaml",
+    "src/iac_deployer_policy/ingest/base.py",
+    "src/iac_deployer_policy/ingest/runner.py",
+    "src/iac_deployer_policy/server.py",
+    "src/iac_deployer_policy/tools.py",
+    "tests/test_ingest.py",
+    "tests/test_rules.py",
+    "uv.lock"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 45298,
+    "cache_read_tokens": 7300606,
+    "output_tokens": 37806,
+    "api_call_count": 17
+  },
+  "redaction": {
+    "replacements": 64,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 64,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
