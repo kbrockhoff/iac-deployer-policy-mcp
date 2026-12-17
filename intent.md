@@ -176,9 +176,8 @@ The candidate tool set is:
 | 4 | AWS account for validation | Use the existing active AWS session (the current credentials and profile). The tooling does not create or manage credentials. |
 | 6 | Provider versions | Ingest only the current `terraform-provider-aws` release, from the provider's main branch. Older versions are not loaded. Each new release is ingested as it ships, so version diffs build up from now on. |
 | 7 | What source analysis stores | The SDK calls each resource makes per operation, with call sites. IAM actions are derived from those calls through the catalog, so a catalog update re-derives actions without re-analysing the source. |
+| 8 | Cross-service permissions | Curated YAML rules in the repo (generic attribute patterns, e.g. KMS key arguments) are expanded at ingest into conditional permission rows, with a `resource_from` field naming the argument that holds the target ARN. `generate_policy` always includes `iam:CreateServiceLinkedRole` for services that use one, scoped with `iam:AWSServiceName`. When a target ARN is unknown, it falls back to an account/region ARN pattern plus conditions (`iam:PassedToService`, `kms:ViaService`) and flags it for review; `iam:PassRole` is never granted on `*`. |
 
 ## Open Questions
 
-1. How should implicit or cross-service permissions be represented, such as
-   `iam:PassRole`, `kms:Decrypt` on encrypted resources, and
-   `iam:CreateServiceLinkedRole`? This is not yet decided.
+None at present.
