@@ -1,0 +1,38 @@
+[project]
+name = "iac-deployer-policy-mcp"
+version = "0.1.0"
+description = "MCP server returning least-privilege permissions per Terraform resource for plan, apply and destroy"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastmcp>=2.10",
+]
+
+[project.scripts]
+deppolicy-mcp = "iac_deployer_policy.server:main"
+deppolicy-ingest = "iac_deployer_policy.ingest.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/iac_deployer_policy"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

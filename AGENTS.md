@@ -23,6 +23,23 @@ bd close <id>         # Complete work
 bd dolt push          # Push beads data to remote
 ```
 
+## Build & Test
+
+Python 3.12+ project managed with [uv](https://docs.astral.sh/uv/). Source is in
+`src/iac_deployer_policy/`, tests in `tests/`.
+
+```bash
+uv sync                      # Install dependencies (incl. dev group)
+uv run ruff check            # Lint
+uv run ruff format --check   # Format check (drop --check to fix)
+uv run pytest                # Tests
+uv run deppolicy-mcp --help     # MCP server (stdio)
+uv run deppolicy-ingest --help  # Provider ingest CLI
+```
+
+The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
+`./deppolicy.sqlite`.
+
 ## Non-Interactive Shell Commands
 
 **ALWAYS use non-interactive flags** with file operations to avoid hanging on confirmation prompts.

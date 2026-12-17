@@ -228,3 +228,4 @@ __marimo__/
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+deppolicy.sqlite*

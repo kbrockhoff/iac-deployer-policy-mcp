@@ -60,13 +60,20 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 
 ## Build & Test
 
-_Add your build and test commands here_
+Python 3.12+ project managed with [uv](https://docs.astral.sh/uv/). Source is in
+`src/iac_deployer_policy/`, tests in `tests/`.
 
 ```bash
-# Example:
-# npm install
-# npm test
+uv sync                      # Install dependencies (incl. dev group)
+uv run ruff check            # Lint
+uv run ruff format --check   # Format check (drop --check to fix)
+uv run pytest                # Tests
+uv run deppolicy-mcp --help     # MCP server (stdio)
+uv run deppolicy-ingest --help  # Provider ingest CLI
 ```
+
+The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
+`./deppolicy.sqlite`.
 
 ## Architecture Overview
 
