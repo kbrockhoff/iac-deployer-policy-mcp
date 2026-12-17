@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01MA2YXDN5GKYN7T9NHN5599NN",
+  "strategy": "manual-commit",
+  "branch": "feat/mvp-aws",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "intent.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 6966,
+    "cache_read_tokens": 1204647,
+    "output_tokens": 5860,
+    "api_call_count": 5
+  },
+  "redaction": {
+    "replacements": 41,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 41,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

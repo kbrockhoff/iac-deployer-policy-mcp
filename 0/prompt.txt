@@ -1,0 +1,5 @@
+i manually syncd beads, what is the cross-service decision I need to make
+
+---
+
+commit and push, work on .6.1
