@@ -1,0 +1,518 @@
+"""Least-privilege IAM policy generation for a Terraform deployer (deppolicy-acr.12).
+
+Inputs are resource types, a Terraform plan (`terraform show -json`) or HCL source.
+Plans and HCL also say which arguments are set (so only the conditional actions they
+trigger are included) and, for plans, the known values of arguments that name target
+resources (e.g. kms_key_id), which become exact Resource ARNs.
+
+Output is deterministic: the same inputs and database give byte-identical policies.
+"""
+
+import json
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+import hcl2
+
+from iac_deployer_policy.db import LIFECYCLE_OPERATIONS, Operation, Permission, Phase, Version
+from iac_deployer_policy.db.store import NotFoundError, PermissionStore
+
+MANAGED_POLICY_MAX_CHARS = 6144
+"""IAM limit for a managed policy document, counted without whitespace."""
+ROLE_MANAGED_POLICY_QUOTA = 10
+"""Default number of managed policies attachable to one IAM role."""
+
+Conditional = Literal["auto", "all", "none"]
+SLR_ACTION = "iam:CreateServiceLinkedRole"
+PASS_ROLE = "iam:PassRole"
+
+_VAR = re.compile(r"\$\{([A-Za-z0-9]+)\}")
+
+
+class PolicyInputError(ValueError):
+    """The inputs cannot be turned into a policy."""
+
+
+class _Unknown:
+    """A value not known until apply (a reference or computed value)."""
+
+    def __repr__(self) -> str:
+        return "<unknown>"
+
+
+UNKNOWN = _Unknown()
+
+
+@dataclass
+class ResourceUsage:
+    """Everything the inputs say about one resource type."""
+
+    kind: str
+    name: str
+    addresses: set[str] = field(default_factory=set)
+    configs: list[dict[str, Any]] = field(default_factory=list)
+    """Arguments written in each instance's configuration (references are UNKNOWN)."""
+    values: list[dict[str, Any]] = field(default_factory=list)
+    """Each instance's planned values (UNKNOWN until apply), aligned with configs."""
+    known_config: bool = False
+
+
+# -- inputs ---------------------------------------------------------------------------------
+
+
+def _usage(usages: dict, kind: str, name: str) -> ResourceUsage:
+    return usages.setdefault((kind, name), ResourceUsage(kind, name))
+
+
+def _from_types(usages: dict, resource_types: Iterable[str]) -> None:
+    for rt in resource_types:
+        if rt.startswith("data."):
+            _usage(usages, "data_source", rt.removeprefix("data."))
+        else:
+            _usage(usages, "resource", rt)
+
+
+def _unknown_paths(value: Any, unknown: Any) -> Any:
+    """Overlay a plan's after_unknown markers onto its after values."""
+    if unknown is True:
+        return UNKNOWN
+    if isinstance(value, dict) and isinstance(unknown, dict):
+        out = dict(value)
+        for k, u in unknown.items():
+            out[k] = _unknown_paths(value.get(k), u)
+        return out
+    if isinstance(value, list) and isinstance(unknown, list):
+        return [
+            _unknown_paths(v, unknown[i] if i < len(unknown) else False)
+            for i, v in enumerate(value)
+        ]
+    return value
+
+
+def _expression(expr: Any) -> Any:
+    """A plan configuration expression as a value: constants as-is, references UNKNOWN,
+    nested blocks (lists of expression maps) recursively."""
+    if isinstance(expr, list):
+        return [_expression(e) for e in expr]
+    if isinstance(expr, dict):
+        if "constant_value" in expr:
+            return expr["constant_value"]
+        if "references" in expr:
+            return UNKNOWN
+        return {k: _expression(v) for k, v in expr.items()}
+    return expr
+
+
+def _config_expressions(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Address (without instance keys) -> configured arguments, across modules."""
+    out: dict[str, dict[str, Any]] = {}
+
+    def walk(module: dict[str, Any], prefix: str) -> None:
+        for res in module.get("resources") or []:
+            out[prefix + res["address"]] = _expression(res.get("expressions") or {})
+        for name, call in (module.get("module_calls") or {}).items():
+            walk(call.get("module") or {}, f"{prefix}module.{name}.")
+
+    walk((plan.get("configuration") or {}).get("root_module") or {}, "")
+    return out
+
+
+_INSTANCE_KEY = re.compile(r"\[[^\]]*\]")
+
+
+def _from_plan(usages: dict, plan: dict[str, Any], provider_suffix: str) -> list[str]:
+    warnings = []
+    changes = plan.get("resource_changes")
+    if not isinstance(changes, list):
+        raise PolicyInputError("plan_json has no resource_changes (use `terraform show -json`)")
+    configured = _config_expressions(plan)
+    for rc in changes:
+        if not str(rc.get("provider_name", "")).endswith(provider_suffix):
+            warnings.append(f"{rc.get('address')}: provider {rc.get('provider_name')} skipped")
+            continue
+        kind = "data_source" if rc.get("mode") == "data" else "resource"
+        change = rc.get("change") or {}
+        values = change.get("after")
+        if values is None:
+            values = change.get("before") or {}
+        values = _unknown_paths(values, change.get("after_unknown") or {})
+        if not isinstance(values, dict):
+            values = {}
+        address = rc.get("address", rc["type"])
+        config = configured.get(_INSTANCE_KEY.sub("", address))
+        if config is None:
+            # No configuration section: fall back to planned values, where computed
+            # attributes are UNKNOWN and so count as set (conservative).
+            config = values
+        usage = _usage(usages, kind, rc["type"])
+        usage.addresses.add(address)
+        usage.configs.append(config)
+        usage.values.append(values)
+        usage.known_config = True
+    return warnings
+
+
+def _hcl_value(value: Any) -> Any:
+    if isinstance(value, str):
+        if "${" in value:
+            return UNKNOWN
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            return value[1:-1]
+        return value
+    if isinstance(value, dict):
+        return {k: _hcl_value(v) for k, v in value.items() if k != "__is_block__"}
+    if isinstance(value, list):
+        return [_hcl_value(v) for v in value]
+    return value
+
+
+def _from_hcl(usages: dict, text: str) -> None:
+    try:
+        parsed = hcl2.loads(text)
+    except Exception as exc:  # the parser raises several unrelated exception types
+        raise PolicyInputError(f"cannot parse HCL: {exc}") from None
+    for block, kind in (("resource", "resource"), ("data", "data_source")):
+        for entry in parsed.get(block) or []:
+            for raw_type, instances in entry.items():
+                rtype = _hcl_value(raw_type)
+                usage = _usage(usages, kind, rtype)
+                for raw_name, body in instances.items():
+                    prefix = "data." if kind == "data_source" else ""
+                    usage.addresses.add(f"{prefix}{rtype}.{_hcl_value(raw_name)}")
+                    config = _hcl_value(body)
+                    usage.configs.append(config)
+                    usage.values.append(config)
+                    usage.known_config = True
+
+
+# -- argument inspection --------------------------------------------------------------------
+
+
+def _is_set(value: Any) -> bool:
+    return value is UNKNOWN or value not in (None, "", [], {}, False)
+
+
+def _argument_set(config: dict[str, Any], argument: str) -> bool:
+    if _is_set(config.get(argument)):
+        return True
+    return argument == "tags" and _is_set(config.get("tags_all"))
+
+
+def _values_at(value: Any, path: list[str]) -> list[Any]:
+    """Values at a dotted path, descending through nested blocks (lists of objects)."""
+    if not path:
+        return [value]
+    if isinstance(value, list):
+        return [v for item in value for v in _values_at(item, path)]
+    if isinstance(value, dict):
+        return _values_at(value.get(path[0]), path[1:])
+    if value is UNKNOWN:
+        return [UNKNOWN]
+    return []
+
+
+# -- policy assembly ------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Scope:
+    partition: str = "aws"
+    account: str | None = None
+    region: str | None = None
+    name_prefix: str | None = None
+
+    def arn(self, pattern: str) -> str:
+        def sub(match: re.Match) -> str:
+            var = match.group(1)
+            if var == "Partition":
+                return self.partition
+            if var == "Region":
+                return self.region or "*"
+            if var == "Account":
+                return self.account or "*"
+            if self.name_prefix and (var.endswith("Name") or var.endswith("NameWithPath")):
+                return f"{self.name_prefix}*"
+            return "*"
+
+        return _VAR.sub(sub, pattern)
+
+
+@dataclass
+class _Grant:
+    resources: set[str] = field(default_factory=set)
+
+
+@dataclass
+class _Plan:
+    """Accumulates grants for one policy: (action, conditions json) -> resources."""
+
+    grants: dict[tuple[str, str], _Grant] = field(default_factory=dict)
+
+    def add(self, action: str, resources: Iterable[str], conditions: dict) -> None:
+        key = (action, json.dumps(conditions, sort_keys=True))
+        self.grants.setdefault(key, _Grant()).resources.update(resources)
+
+
+def _conditions(p: Permission) -> dict[str, dict[str, list[str]]]:
+    if not p.policy_conditions:
+        return {}
+    return {"StringEquals": {k: sorted(v) for k, v in p.policy_conditions}}
+
+
+def _statements(plan: _Plan, action_wildcards: bool) -> list[dict[str, Any]]:
+    grouped: dict[tuple[tuple[str, ...], str], set[str]] = {}
+    for (action, conditions), grant in plan.grants.items():
+        resources = ("*",) if "*" in grant.resources else tuple(sorted(grant.resources))
+        grouped.setdefault((resources, conditions), set()).add(action)
+    statements = []
+    for (resources, conditions), actions in grouped.items():
+        if action_wildcards:
+            actions = {f"{a.split(':', 1)[0]}:*" for a in actions}
+        statement: dict[str, Any] = {
+            "Effect": "Allow",
+            "Action": sorted(actions),
+            "Resource": list(resources) if len(resources) > 1 else resources[0],
+        }
+        cond = json.loads(conditions)
+        if cond:
+            statement["Condition"] = cond
+        statements.append(statement)
+    statements.sort(key=lambda s: json.dumps(s, sort_keys=True))
+    return statements
+
+
+def _size(document: dict[str, Any]) -> int:
+    return len(re.sub(r"\s", "", json.dumps(document, sort_keys=True)))
+
+
+def _fit(statement: dict[str, Any]) -> list[dict[str, Any]]:
+    """Split a statement that alone exceeds the size limit: by actions, then resources."""
+    if _size({"Version": "2012-10-17", "Statement": [statement]}) <= MANAGED_POLICY_MAX_CHARS:
+        return [statement]
+    for key in ("Action", "Resource"):
+        values = statement[key]
+        if not isinstance(values, list) or len(values) < 2:
+            continue
+        middle = len(values) // 2
+        pieces = []
+        for half in (values[:middle], values[middle:]):
+            # Action stays a list; a single Resource is written as a string.
+            value = half[0] if key == "Resource" and len(half) == 1 else half
+            pieces += _fit({**statement, key: value})
+        return pieces
+    return [statement]  # cannot be split further; reported by the caller
+
+
+_SID_PLACEHOLDER = "Deployer000"
+
+
+def _documents(statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Pack statements into as few documents as fit the managed policy size limit
+    (first-fit decreasing; deterministic). Sids are counted while packing."""
+    pieces = [{**piece, "Sid": _SID_PLACEHOLDER} for st in statements for piece in _fit(st)]
+    pieces.sort(key=lambda st: (-_size(st), json.dumps(st, sort_keys=True)))
+    bins: list[list[dict[str, Any]]] = []
+    for statement in pieces:
+        for bin_ in bins:
+            if _size({"Version": "2012-10-17", "Statement": [*bin_, statement]}) <= (
+                MANAGED_POLICY_MAX_CHARS
+            ):
+                bin_.append(statement)
+                break
+        else:
+            bins.append([statement])
+    documents = []
+    for bin_ in bins:
+        bin_.sort(key=lambda st: json.dumps(st, sort_keys=True))
+        for i, statement in enumerate(bin_, start=1):
+            statement["Sid"] = f"Deployer{i:03d}"
+        documents.append({"Version": "2012-10-17", "Statement": bin_})
+    return documents
+
+
+def generate_policy(
+    store: PermissionStore,
+    *,
+    resource_types: Iterable[str] = (),
+    plan_json: dict[str, Any] | str | None = None,
+    hcl: str | None = None,
+    provider: str = "aws",
+    version: str | None = None,
+    phases: Iterable[str] = ("plan", "apply", "destroy"),
+    separate_phases: bool = False,
+    include_conditional: Conditional = "auto",
+    partition: str = "aws",
+    account: str | None = None,
+    region: str | None = None,
+    name_prefix: str | None = None,
+    action_wildcards: bool = False,
+) -> dict[str, Any]:
+    """Build least-privilege deployer policies. See the module docstring."""
+    providers = {p.name: p for p in store.list_providers()}
+    if provider not in providers or not providers[provider].versions:
+        raise PolicyInputError(f"unknown or empty provider {provider!r}")
+    try:
+        resolved = Version.parse(version) if version else providers[provider].versions[-1]
+    except ValueError as exc:
+        raise PolicyInputError(str(exc)) from None
+    try:
+        phase_list = sorted({Phase(p) for p in phases}, key=list(Phase).index)
+    except ValueError as exc:
+        raise PolicyInputError(f"{exc}; phases are plan, apply, destroy") from None
+    if not phase_list:
+        raise PolicyInputError("at least one phase is required")
+    if include_conditional not in ("auto", "all", "none"):
+        raise PolicyInputError("include_conditional must be auto, all or none")
+    if account is not None and not re.fullmatch(r"\d{12}", account):
+        raise PolicyInputError("account must be a 12-digit AWS account ID")
+
+    usages: dict[tuple[str, str], ResourceUsage] = {}
+    warnings: list[str] = []
+    _from_types(usages, resource_types)
+    if plan_json is not None:
+        if isinstance(plan_json, str):
+            try:
+                plan_json = json.loads(plan_json)
+            except ValueError as exc:
+                raise PolicyInputError(f"plan_json is not JSON: {exc}") from None
+        warnings += _from_plan(usages, plan_json, providers[provider].source.split("/", 1)[1])
+    if hcl:
+        _from_hcl(usages, hcl)
+    if not usages:
+        raise PolicyInputError("give resource_types, plan_json or hcl")
+
+    scope = Scope(partition, account, region, name_prefix)
+    groups = [[ph] for ph in phase_list] if separate_phases else [phase_list]
+    review: dict[str, tuple[set[str], set[str]]] = {}
+    unknown_types: list[str] = []
+    analysed: list[dict[str, Any]] = []
+    plans = {tuple(g): _Plan() for g in groups}
+
+    for (kind, name), usage in sorted(usages.items()):
+        label = f"data.{name}" if kind == "data_source" else name
+        try:
+            perms = store.get_permissions(
+                provider, name, list(Operation), version=resolved, kind=kind
+            )
+        except NotFoundError:
+            unknown_types.append(label)
+            continue
+        included = 0
+        for p in perms:
+            if not _include(p, usage, include_conditional):
+                continue
+            resources, note = _resources(p, usage, scope)
+            if note:
+                actions, types = review.setdefault(note, (set(), set()))
+                actions.add(p.action)
+                types.add(label)
+            for group in groups:
+                ops = set().union(*(LIFECYCLE_OPERATIONS[ph] for ph in group))
+                if p.operation in ops:
+                    plans[tuple(group)].add(p.action, resources, _conditions(p))
+                    included += 1
+        analysed.append(
+            {
+                "resource_type": label,
+                "addresses": sorted(usage.addresses),
+                "configuration_known": usage.known_config,
+                "grants": included,
+            }
+        )
+
+    if unknown_types and len(unknown_types) == len(usages):
+        raise PolicyInputError(
+            f"none of the resource types are in {provider} {resolved}: {sorted(unknown_types)}"
+        )
+
+    policies = []
+    for group in groups:
+        statements = _statements(plans[tuple(group)], action_wildcards)
+        docs = _documents(statements)
+        base = "deployer-" + "-".join(str(ph) for ph in group) if separate_phases else "deployer"
+        for i, doc in enumerate(docs, start=1):
+            if _size(doc) > MANAGED_POLICY_MAX_CHARS:  # only a lone unsplittable statement
+                warnings.append(
+                    f"{base}: a statement exceeds the {MANAGED_POLICY_MAX_CHARS}-character "
+                    "managed policy limit and cannot be split"
+                )
+            policies.append(
+                {
+                    "name": base if len(docs) == 1 else f"{base}-{i}",
+                    "phases": [str(ph) for ph in group],
+                    "size": _size(doc),
+                    "document": doc,
+                }
+            )
+
+    per_role = max(
+        sum(1 for p in policies if p["phases"] == [str(ph) for ph in group]) for group in groups
+    )
+    if per_role > ROLE_MANAGED_POLICY_QUOTA:
+        warnings.append(
+            f"{per_role} policy documents exceed the default quota of "
+            f"{ROLE_MANAGED_POLICY_QUOTA} managed policies per role; request a quota "
+            "increase, use separate_phases, or split the configuration across roles"
+        )
+
+    return {
+        "provider": provider,
+        "version": str(resolved),
+        "include_conditional": include_conditional,
+        "policies": policies,
+        "review": [
+            {"reason": reason, "actions": sorted(actions), "resource_types": sorted(types)}
+            for reason, (actions, types) in sorted(review.items())
+        ],
+        "resource_types": analysed,
+        "unknown_resource_types": sorted(unknown_types),
+        "warnings": sorted(warnings),
+    }
+
+
+def _include(p: Permission, usage: ResourceUsage, mode: Conditional) -> bool:
+    if p.required or mode == "all":
+        return True
+    if mode == "none":
+        return False
+    if not usage.known_config:  # auto without configuration: we cannot rule it out
+        return True
+    arguments = p.condition.split(",")
+    return any(_argument_set(cfg, arg) for cfg in usage.configs for arg in arguments)
+
+
+def _resources(p: Permission, usage: ResourceUsage, scope: Scope) -> tuple[list[str], str | None]:
+    """Resource ARNs for a permission, and a review note when scoping is approximate."""
+    if p.action == SLR_ACTION:
+        return [f"arn:{scope.partition}:iam::{scope.account or '*'}:role/aws-service-role/*"], None
+
+    patterns = [scope.arn(a) for a in p.arn_patterns]
+    if p.resource_from:
+        known: set[str] = set()
+        unknown = not usage.known_config
+        for config, values in zip(usage.configs, usage.values, strict=True):
+            for path in p.resource_from:
+                keys = path.split(".")
+                if not any(_is_set(v) for v in _values_at(config, keys)):
+                    continue  # not configured on this instance: no target to scope
+                for value in [*_values_at(values, keys), *_values_at(config, keys)]:
+                    if isinstance(value, str) and value.startswith("arn:"):
+                        known.add(value)
+                        break
+                else:
+                    unknown = True
+        if known and not unknown:
+            return sorted(known), None
+        if not known and not unknown:
+            return patterns or ["*"], None  # target argument not configured anywhere
+        fallback = patterns or ["*"]
+        if p.action == PASS_ROLE and fallback == ["*"]:
+            fallback = [f"arn:{scope.partition}:iam::{scope.account or '*'}:role/*"]
+        return sorted(known | set(fallback)), (
+            f"target from {', '.join(p.resource_from)} is not a known ARN; scoped to a pattern"
+        )
+    if not patterns:
+        return ["*"], None  # the action does not support resource-level permissions
+    return patterns, None

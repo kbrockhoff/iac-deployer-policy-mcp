@@ -77,6 +77,11 @@ The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
   resource registrations and CRUD entry points, walks the call graph (including
   exports.go function aliases and tag interceptors) and emits SDK calls with triggering
   arguments as JSON (`schema_version` 1) for the Python ingest.
+- `tools.py` / `policy.py` — MCP tool logic, independent of FastMCP. `policy.py`
+  (`generate_policy`) takes resource types, `terraform show -json` plans (argument
+  presence from the plan's configuration, target ARNs from planned values) or HCL, and
+  emits deterministic, size-split IAM documents with ARN scoping, conditions and a
+  `review` list for approximate scoping.
 - `server.py` — `deppolicy-mcp`, a FastMCP stdio server over a read-only store.
 
 ## Non-Interactive Shell Commands

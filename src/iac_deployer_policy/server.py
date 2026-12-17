@@ -10,7 +10,7 @@ from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from iac_deployer_policy import __version__, tools
+from iac_deployer_policy import __version__, policy, tools
 from iac_deployer_policy.config import DB_ENV_VAR, default_db_path
 from iac_deployer_policy.db import PermissionStore, SchemaVersionError, connect
 
@@ -122,6 +122,81 @@ def create_server(store: PermissionStore) -> FastMCP:
                 store, action, resource_type, phase, provider=provider, version=version
             )
         except tools.ToolInputError as exc:
+            raise ToolError(str(exc)) from None
+
+    @mcp.tool(annotations=read_only)
+    def generate_policy(
+        resource_types: Annotated[
+            list[str] | None,
+            Field(description="Resource types to cover, e.g. ['aws_s3_bucket', 'data.aws_vpc']."),
+        ] = None,
+        plan_json: Annotated[
+            dict[str, Any] | str | None,
+            Field(
+                description="Output of `terraform show -json <planfile>`. Its resources and "
+                "argument values select conditional actions and exact target ARNs."
+            ),
+        ] = None,
+        hcl: Annotated[
+            str | None,
+            Field(description="Terraform configuration (.tf contents) to cover."),
+        ] = None,
+        phases: Annotated[
+            list[tools.PhaseName] | None,
+            Field(description="Lifecycle phases to grant; default plan, apply and destroy."),
+        ] = None,
+        separate_phases: Annotated[
+            bool,
+            Field(description="One policy per phase (e.g. a read-only plan role)."),
+        ] = False,
+        include_conditional: Annotated[
+            policy.Conditional,
+            Field(
+                description="auto: from a plan/HCL include only actions whose triggering "
+                "arguments are set (all of them for bare resource types); all; none."
+            ),
+        ] = "auto",
+        account: Annotated[str | None, Field(description="12-digit account ID for ARNs.")] = None,
+        region: Annotated[str | None, Field(description="Region for ARNs, e.g. us-east-1.")] = None,
+        partition: Annotated[str, Field(description="ARN partition.")] = "aws",
+        name_prefix: Annotated[
+            str | None,
+            Field(description="Restrict resource names (bucket, role, function...) to a prefix."),
+        ] = None,
+        action_wildcards: Annotated[
+            bool,
+            Field(description="Collapse actions to service:* (less least-privilege)."),
+        ] = False,
+        provider: ProviderArg = "aws",
+        version: VersionArg = None,
+    ) -> dict[str, Any]:
+        """Generate least-privilege IAM policy documents for a Terraform deployer role.
+
+        Covers the given resource types, plan or configuration for the chosen phases.
+        Resources are scoped with ARN patterns (account/region/name prefix when given),
+        exact ARNs from the plan where known, and conditions such as iam:PassedToService
+        and iam:AWSServiceName. Output is deterministic. Documents over the 6144-character
+        managed policy limit are split. Entries in `review` were scoped approximately
+        (e.g. a role or KMS key not known until apply) and should be checked.
+        """
+        try:
+            return policy.generate_policy(
+                store,
+                resource_types=resource_types or (),
+                plan_json=plan_json,
+                hcl=hcl,
+                provider=provider,
+                version=version,
+                phases=phases or ("plan", "apply", "destroy"),
+                separate_phases=separate_phases,
+                include_conditional=include_conditional,
+                partition=partition,
+                account=account,
+                region=region,
+                name_prefix=name_prefix,
+                action_wildcards=action_wildcards,
+            )
+        except policy.PolicyInputError as exc:
             raise ToolError(str(exc)) from None
 
     return mcp
