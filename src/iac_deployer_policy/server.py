@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from fastmcp import FastMCP
+from mcp.types import ToolAnnotations
 
 from iac_deployer_policy import __version__
 from iac_deployer_policy.config import DB_ENV_VAR, default_db_path
@@ -22,7 +23,27 @@ def create_server(store: PermissionStore) -> FastMCP:
             "and destroy specific resources, and generates least-privilege policies."
         ),
     )
-    _ = store  # tools registered here close over the store
+    read_only = ToolAnnotations(read_only_hint=True, idempotent_hint=True, open_world_hint=False)
+
+    @mcp.tool(annotations=read_only)
+    def list_providers() -> list[dict]:
+        """List the Terraform providers in the permissions database.
+
+        Returns each provider's short name, registry source address, the cloud
+        whose IAM actions it uses, every ingested release (oldest first) and the
+        latest one, which is used when a tool's version argument is omitted.
+        """
+        return [
+            {
+                "name": p.name,
+                "source": p.source,
+                "cloud": p.cloud,
+                "versions": [str(v) for v in p.versions],
+                "latest_version": str(p.versions[-1]) if p.versions else None,
+            }
+            for p in store.list_providers()
+        ]
+
     return mcp
 
 

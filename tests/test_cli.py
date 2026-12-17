@@ -62,5 +62,5 @@ async def _list_tools(mcp):
 def test_server_handshake(db_path):
     store = PermissionStore(connect(db_path, read_only=True))
     tools = asyncio.run(_list_tools(server.create_server(store)))
-    assert tools == []
+    assert "list_providers" in {t.name for t in tools}
     store.close()
