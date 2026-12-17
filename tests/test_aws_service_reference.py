@@ -8,6 +8,7 @@ import pytest
 from iac_deployer_policy.db import Operation
 from iac_deployer_policy.ingest.aws import AwsAdapter
 from iac_deployer_policy.ingest.aws import service_reference as sr
+from iac_deployer_policy.ingest.base import Catalog
 from iac_deployer_policy.ingest.runner import ingest_catalog
 
 FIXTURES = Path(__file__).parent / "fixtures" / "aws_service_reference"
@@ -38,11 +39,12 @@ class CatalogAdapter:
     source = "registry.terraform.io/hashicorp/aws"
     cloud = "aws"
 
-    def __init__(self, services):
+    def __init__(self, services, sdk_packages=()):
         self.services = services
+        self.sdk_packages = sdk_packages
 
     def catalog(self):
-        return self.services
+        return Catalog(services=self.services, sdk_packages=self.sdk_packages)
 
     def snapshot(self):
         raise NotImplementedError

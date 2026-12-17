@@ -1,0 +1,1628 @@
+{
+ "format_version": "1.0",
+ "provider_schemas": {
+  "registry.terraform.io/hashicorp/aws": {
+   "data_source_schemas": {
+    "aws_s3_bucket": {
+     "block": {
+      "attributes": {
+       "arn": {
+        "computed": true,
+        "type": "string"
+       },
+       "bucket": {
+        "required": true,
+        "type": "string"
+       },
+       "bucket_domain_name": {
+        "computed": true,
+        "type": "string"
+       },
+       "bucket_region": {
+        "computed": true,
+        "type": "string"
+       },
+       "bucket_regional_domain_name": {
+        "computed": true,
+        "type": "string"
+       },
+       "hosted_zone_id": {
+        "computed": true,
+        "type": "string"
+       },
+       "id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "region": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "website_domain": {
+        "computed": true,
+        "type": "string"
+       },
+       "website_endpoint": {
+        "computed": true,
+        "type": "string"
+       }
+      }
+     },
+     "version": 0
+    }
+   },
+   "ephemeral_resource_schemas": {
+    "aws_bedrockruntime_apply_guardrail": {
+     "block": {
+      "attributes": {
+       "action": {
+        "computed": true,
+        "type": "string"
+       },
+       "action_reason": {
+        "computed": true,
+        "type": "string"
+       },
+       "assessments": {
+        "computed": true,
+        "sensitive": true,
+        "type": [
+         "list",
+         [
+          "object",
+          {
+           "applied_guardrail_details": [
+            "list",
+            [
+             "object",
+             {
+              "guardrail_arn": "string",
+              "guardrail_id": "string",
+              "guardrail_origin": [
+               "list",
+               "string"
+              ],
+              "guardrail_ownership": "string",
+              "guardrail_version": "string"
+             }
+            ]
+           ],
+           "automated_reasoning_policy": [
+            "list",
+            [
+             "object",
+             {
+              "findings": [
+               "list",
+               [
+                "object",
+                {
+                 "impossible": [
+                  "list",
+                  [
+                   "object",
+                   {
+                    "contradicting_rules": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "identifier": "string",
+                       "policy_version_arn": "string"
+                      }
+                     ]
+                    ],
+                    "logic_warning": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "claims": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "premises": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "type": "string"
+                      }
+                     ]
+                    ],
+                    "translation": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "claims": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "confidence": "number",
+                       "premises": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "untranslated_claims": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "text": "string"
+                         }
+                        ]
+                       ],
+                       "untranslated_premises": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "text": "string"
+                         }
+                        ]
+                       ]
+                      }
+                     ]
+                    ]
+                   }
+                  ]
+                 ],
+                 "invalid": [
+                  "list",
+                  [
+                   "object",
+                   {
+                    "contradicting_rules": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "identifier": "string",
+                       "policy_version_arn": "string"
+                      }
+                     ]
+                    ],
+                    "logic_warning": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "claims": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "premises": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "type": "string"
+                      }
+                     ]
+                    ],
+                    "translation": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "claims": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "confidence": "number",
+                       "premises": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "untranslated_claims": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "text": "string"
+                         }
+                        ]
+                       ],
+                       "untranslated_premises": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "text": "string"
+                         }
+                        ]
+                       ]
+                      }
+                     ]
+                    ]
+                   }
+                  ]
+                 ],
+                 "no_translations": [
+                  "list",
+                  [
+                   "object",
+                   {}
+                  ]
+                 ],
+                 "satisfiable": [
+                  "list",
+                  [
+                   "object",
+                   {
+                    "claims_false_scenario": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "statements": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ]
+                      }
+                     ]
+                    ],
+                    "claims_true_scenario": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "statements": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ]
+                      }
+                     ]
+                    ],
+                    "logic_warning": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "claims": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "premises": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "type": "string"
+                      }
+                     ]
+                    ],
+                    "translation": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "claims": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "confidence": "number",
+                       "premises": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "untranslated_claims": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "text": "string"
+                         }
+                        ]
+                       ],
+                       "untranslated_premises": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "text": "string"
+                         }
+                        ]
+                       ]
+                      }
+                     ]
+                    ]
+                   }
+                  ]
+                 ],
+                 "too_complex": [
+                  "list",
+                  [
+                   "object",
+                   {}
+                  ]
+                 ],
+                 "translation_ambiguous": [
+                  "list",
+                  [
+                   "object",
+                   {
+                    "difference_scenarios": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "statements": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ]
+                      }
+                     ]
+                    ],
+                    "options": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "translations": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "claims": [
+                           "list",
+                           [
+                            "object",
+                            {
+                             "logic": "string",
+                             "natural_language": "string"
+                            }
+                           ]
+                          ],
+                          "confidence": "number",
+                          "premises": [
+                           "list",
+                           [
+                            "object",
+                            {
+                             "logic": "string",
+                             "natural_language": "string"
+                            }
+                           ]
+                          ],
+                          "untranslated_claims": [
+                           "list",
+                           [
+                            "object",
+                            {
+                             "text": "string"
+                            }
+                           ]
+                          ],
+                          "untranslated_premises": [
+                           "list",
+                           [
+                            "object",
+                            {
+                             "text": "string"
+                            }
+                           ]
+                          ]
+                         }
+                        ]
+                       ]
+                      }
+                     ]
+                    ]
+                   }
+                  ]
+                 ],
+                 "valid": [
+                  "list",
+                  [
+                   "object",
+                   {
+                    "claims_true_scenario": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "statements": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ]
+                      }
+                     ]
+                    ],
+                    "logic_warning": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "claims": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "premises": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "type": "string"
+                      }
+                     ]
+                    ],
+                    "supporting_rules": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "identifier": "string",
+                       "policy_version_arn": "string"
+                      }
+                     ]
+                    ],
+                    "translation": [
+                     "list",
+                     [
+                      "object",
+                      {
+                       "claims": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "confidence": "number",
+                       "premises": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "logic": "string",
+                          "natural_language": "string"
+                         }
+                        ]
+                       ],
+                       "untranslated_claims": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "text": "string"
+                         }
+                        ]
+                       ],
+                       "untranslated_premises": [
+                        "list",
+                        [
+                         "object",
+                         {
+                          "text": "string"
+                         }
+                        ]
+                       ]
+                      }
+                     ]
+                    ]
+                   }
+                  ]
+                 ]
+                }
+               ]
+              ]
+             }
+            ]
+           ],
+           "content_policy": [
+            "list",
+            [
+             "object",
+             {
+              "filters": [
+               "list",
+               [
+                "object",
+                {
+                 "action": "string",
+                 "confidence": "string",
+                 "detected": "bool",
+                 "filter_strength": "string",
+                 "type": "string"
+                }
+               ]
+              ]
+             }
+            ]
+           ],
+           "contextual_grounding_policy": [
+            "list",
+            [
+             "object",
+             {
+              "filters": [
+               "list",
+               [
+                "object",
+                {
+                 "action": "string",
+                 "detected": "bool",
+                 "score": "number",
+                 "threshold": "number",
+                 "type": "string"
+                }
+               ]
+              ]
+             }
+            ]
+           ],
+           "invocation_metrics": [
+            "list",
+            [
+             "object",
+             {
+              "guardrail_coverage": [
+               "list",
+               [
+                "object",
+                {
+                 "images": [
+                  "list",
+                  [
+                   "object",
+                   {
+                    "guarded": "number",
+                    "total": "number"
+                   }
+                  ]
+                 ],
+                 "text_characters": [
+                  "list",
+                  [
+                   "object",
+                   {
+                    "guarded": "number",
+                    "total": "number"
+                   }
+                  ]
+                 ]
+                }
+               ]
+              ],
+              "guardrail_processing_latency": "number",
+              "usage": [
+               "list",
+               [
+                "object",
+                {
+                 "automated_reasoning_policies": "number",
+                 "automated_reasoning_policy_units": "number",
+                 "content_policy_image_units": "number",
+                 "content_policy_units": "number",
+                 "contextual_grounding_policy_units": "number",
+                 "sensitive_information_policy_free_units": "number",
+                 "sensitive_information_policy_units": "number",
+                 "topic_policy_units": "number",
+                 "word_policy_units": "number"
+                }
+               ]
+              ]
+             }
+            ]
+           ],
+           "sensitive_information_policy": [
+            "list",
+            [
+             "object",
+             {
+              "pii_entities": [
+               "list",
+               [
+                "object",
+                {
+                 "action": "string",
+                 "detected": "bool",
+                 "match": "string",
+                 "type": "string"
+                }
+               ]
+              ],
+              "regexes": [
+               "list",
+               [
+                "object",
+                {
+                 "action": "string",
+                 "detected": "bool",
+                 "match": "string",
+                 "name": "string",
+                 "regex": "string"
+                }
+               ]
+              ]
+             }
+            ]
+           ],
+           "topic_policy": [
+            "list",
+            [
+             "object",
+             {
+              "topics": [
+               "list",
+               [
+                "object",
+                {
+                 "action": "string",
+                 "detected": "bool",
+                 "name": "string",
+                 "type": "string"
+                }
+               ]
+              ]
+             }
+            ]
+           ],
+           "word_policy": [
+            "list",
+            [
+             "object",
+             {
+              "custom_words": [
+               "list",
+               [
+                "object",
+                {
+                 "action": "string",
+                 "detected": "bool",
+                 "match": "string"
+                }
+               ]
+              ],
+              "managed_word_lists": [
+               "list",
+               [
+                "object",
+                {
+                 "action": "string",
+                 "detected": "bool",
+                 "match": "string",
+                 "type": "string"
+                }
+               ]
+              ]
+             }
+            ]
+           ]
+          }
+         ]
+        ]
+       },
+       "guardrail_coverage": {
+        "computed": true,
+        "type": [
+         "list",
+         [
+          "object",
+          {
+           "images": [
+            "list",
+            [
+             "object",
+             {
+              "guarded": "number",
+              "total": "number"
+             }
+            ]
+           ],
+           "text_characters": [
+            "list",
+            [
+             "object",
+             {
+              "guarded": "number",
+              "total": "number"
+             }
+            ]
+           ]
+          }
+         ]
+        ]
+       },
+       "guardrail_identifier": {
+        "required": true,
+        "type": "string"
+       },
+       "guardrail_version": {
+        "required": true,
+        "type": "string"
+       },
+       "output": {
+        "computed": true,
+        "sensitive": true,
+        "type": [
+         "list",
+         [
+          "object",
+          {
+           "text": "string"
+          }
+         ]
+        ]
+       },
+       "region": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "source": {
+        "required": true,
+        "type": "string"
+       },
+       "usage": {
+        "computed": true,
+        "type": [
+         "list",
+         [
+          "object",
+          {
+           "automated_reasoning_policies": "number",
+           "automated_reasoning_policy_units": "number",
+           "content_policy_image_units": "number",
+           "content_policy_units": "number",
+           "contextual_grounding_policy_units": "number",
+           "sensitive_information_policy_free_units": "number",
+           "sensitive_information_policy_units": "number",
+           "topic_policy_units": "number",
+           "word_policy_units": "number"
+          }
+         ]
+        ]
+       }
+      },
+      "block_types": {
+       "content": {
+        "block": {
+         "block_types": {
+          "text": {
+           "block": {
+            "attributes": {
+             "qualifiers": {
+              "optional": true,
+              "type": [
+               "list",
+               "string"
+              ]
+             },
+             "text": {
+              "required": true,
+              "sensitive": true,
+              "type": "string"
+             }
+            }
+           },
+           "nesting_mode": "list"
+          }
+         }
+        },
+        "nesting_mode": "list"
+       }
+      }
+     },
+     "version": 0
+    }
+   },
+   "provider": {
+    "block": {},
+    "version": 0
+   },
+   "resource_schemas": {
+    "aws_iam_role": {
+     "block": {
+      "attributes": {
+       "arn": {
+        "computed": true,
+        "type": "string"
+       },
+       "assume_role_policy": {
+        "required": true,
+        "type": "string"
+       },
+       "create_date": {
+        "computed": true,
+        "type": "string"
+       },
+       "force_detach_policies": {
+        "optional": true,
+        "type": "bool"
+       },
+       "id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "managed_policy_arns": {
+        "computed": true,
+        "deprecated": true,
+        "optional": true,
+        "type": [
+         "set",
+         "string"
+        ]
+       },
+       "max_session_duration": {
+        "optional": true,
+        "type": "number"
+       },
+       "name": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "name_prefix": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "path": {
+        "optional": true,
+        "type": "string"
+       },
+       "permissions_boundary": {
+        "optional": true,
+        "type": "string"
+       },
+       "tags": {
+        "optional": true,
+        "type": [
+         "map",
+         "string"
+        ]
+       },
+       "tags_all": {
+        "computed": true,
+        "optional": true,
+        "type": [
+         "map",
+         "string"
+        ]
+       },
+       "unique_id": {
+        "computed": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "inline_policy": {
+        "block": {
+         "attributes": {
+          "name": {
+           "optional": true,
+           "type": "string"
+          },
+          "policy": {
+           "optional": true,
+           "type": "string"
+          }
+         },
+         "deprecated": true
+        },
+        "nesting_mode": "set"
+       }
+      }
+     },
+     "version": 0
+    },
+    "aws_s3_bucket": {
+     "block": {
+      "attributes": {
+       "acceleration_status": {
+        "computed": true,
+        "deprecated": true,
+        "optional": true,
+        "type": "string"
+       },
+       "acl": {
+        "computed": true,
+        "deprecated": true,
+        "optional": true,
+        "type": "string"
+       },
+       "arn": {
+        "computed": true,
+        "type": "string"
+       },
+       "bucket": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "bucket_domain_name": {
+        "computed": true,
+        "type": "string"
+       },
+       "bucket_namespace": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "bucket_prefix": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "bucket_region": {
+        "computed": true,
+        "type": "string"
+       },
+       "bucket_regional_domain_name": {
+        "computed": true,
+        "type": "string"
+       },
+       "force_destroy": {
+        "optional": true,
+        "type": "bool"
+       },
+       "hosted_zone_id": {
+        "computed": true,
+        "type": "string"
+       },
+       "id": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "object_lock_enabled": {
+        "computed": true,
+        "optional": true,
+        "type": "bool"
+       },
+       "policy": {
+        "computed": true,
+        "deprecated": true,
+        "optional": true,
+        "type": "string"
+       },
+       "region": {
+        "computed": true,
+        "optional": true,
+        "type": "string"
+       },
+       "request_payer": {
+        "computed": true,
+        "deprecated": true,
+        "optional": true,
+        "type": "string"
+       },
+       "tags": {
+        "optional": true,
+        "type": [
+         "map",
+         "string"
+        ]
+       },
+       "tags_all": {
+        "computed": true,
+        "optional": true,
+        "type": [
+         "map",
+         "string"
+        ]
+       },
+       "website_domain": {
+        "computed": true,
+        "deprecated": true,
+        "type": "string"
+       },
+       "website_endpoint": {
+        "computed": true,
+        "deprecated": true,
+        "type": "string"
+       }
+      },
+      "block_types": {
+       "cors_rule": {
+        "block": {
+         "attributes": {
+          "allowed_headers": {
+           "optional": true,
+           "type": [
+            "list",
+            "string"
+           ]
+          },
+          "allowed_methods": {
+           "required": true,
+           "type": [
+            "list",
+            "string"
+           ]
+          },
+          "allowed_origins": {
+           "required": true,
+           "type": [
+            "list",
+            "string"
+           ]
+          },
+          "expose_headers": {
+           "optional": true,
+           "type": [
+            "list",
+            "string"
+           ]
+          },
+          "max_age_seconds": {
+           "optional": true,
+           "type": "number"
+          }
+         },
+         "deprecated": true
+        },
+        "nesting_mode": "list"
+       },
+       "grant": {
+        "block": {
+         "attributes": {
+          "id": {
+           "optional": true,
+           "type": "string"
+          },
+          "permissions": {
+           "required": true,
+           "type": [
+            "set",
+            "string"
+           ]
+          },
+          "type": {
+           "required": true,
+           "type": "string"
+          },
+          "uri": {
+           "optional": true,
+           "type": "string"
+          }
+         },
+         "deprecated": true
+        },
+        "nesting_mode": "set"
+       },
+       "lifecycle_rule": {
+        "block": {
+         "attributes": {
+          "abort_incomplete_multipart_upload_days": {
+           "optional": true,
+           "type": "number"
+          },
+          "enabled": {
+           "required": true,
+           "type": "bool"
+          },
+          "id": {
+           "computed": true,
+           "optional": true,
+           "type": "string"
+          },
+          "prefix": {
+           "optional": true,
+           "type": "string"
+          },
+          "tags": {
+           "optional": true,
+           "type": [
+            "map",
+            "string"
+           ]
+          }
+         },
+         "block_types": {
+          "expiration": {
+           "block": {
+            "attributes": {
+             "date": {
+              "optional": true,
+              "type": "string"
+             },
+             "days": {
+              "optional": true,
+              "type": "number"
+             },
+             "expired_object_delete_marker": {
+              "optional": true,
+              "type": "bool"
+             }
+            }
+           },
+           "max_items": 1,
+           "nesting_mode": "list"
+          },
+          "noncurrent_version_expiration": {
+           "block": {
+            "attributes": {
+             "days": {
+              "optional": true,
+              "type": "number"
+             }
+            }
+           },
+           "max_items": 1,
+           "nesting_mode": "list"
+          },
+          "noncurrent_version_transition": {
+           "block": {
+            "attributes": {
+             "days": {
+              "optional": true,
+              "type": "number"
+             },
+             "storage_class": {
+              "required": true,
+              "type": "string"
+             }
+            }
+           },
+           "nesting_mode": "set"
+          },
+          "transition": {
+           "block": {
+            "attributes": {
+             "date": {
+              "optional": true,
+              "type": "string"
+             },
+             "days": {
+              "optional": true,
+              "type": "number"
+             },
+             "storage_class": {
+              "required": true,
+              "type": "string"
+             }
+            }
+           },
+           "nesting_mode": "set"
+          }
+         },
+         "deprecated": true
+        },
+        "nesting_mode": "list"
+       },
+       "logging": {
+        "block": {
+         "attributes": {
+          "target_bucket": {
+           "required": true,
+           "type": "string"
+          },
+          "target_prefix": {
+           "optional": true,
+           "type": "string"
+          }
+         },
+         "deprecated": true
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "object_lock_configuration": {
+        "block": {
+         "attributes": {
+          "object_lock_enabled": {
+           "deprecated": true,
+           "optional": true,
+           "type": "string"
+          }
+         },
+         "block_types": {
+          "rule": {
+           "block": {
+            "block_types": {
+             "default_retention": {
+              "block": {
+               "attributes": {
+                "days": {
+                 "optional": true,
+                 "type": "number"
+                },
+                "mode": {
+                 "required": true,
+                 "type": "string"
+                },
+                "years": {
+                 "optional": true,
+                 "type": "number"
+                }
+               }
+              },
+              "max_items": 1,
+              "min_items": 1,
+              "nesting_mode": "list"
+             }
+            },
+            "deprecated": true
+           },
+           "max_items": 1,
+           "nesting_mode": "list"
+          }
+         },
+         "deprecated": true
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "replication_configuration": {
+        "block": {
+         "attributes": {
+          "role": {
+           "required": true,
+           "type": "string"
+          }
+         },
+         "block_types": {
+          "rules": {
+           "block": {
+            "attributes": {
+             "delete_marker_replication_status": {
+              "optional": true,
+              "type": "string"
+             },
+             "id": {
+              "optional": true,
+              "type": "string"
+             },
+             "prefix": {
+              "optional": true,
+              "type": "string"
+             },
+             "priority": {
+              "optional": true,
+              "type": "number"
+             },
+             "status": {
+              "required": true,
+              "type": "string"
+             }
+            },
+            "block_types": {
+             "destination": {
+              "block": {
+               "attributes": {
+                "account_id": {
+                 "optional": true,
+                 "type": "string"
+                },
+                "bucket": {
+                 "required": true,
+                 "type": "string"
+                },
+                "replica_kms_key_id": {
+                 "optional": true,
+                 "type": "string"
+                },
+                "storage_class": {
+                 "optional": true,
+                 "type": "string"
+                }
+               },
+               "block_types": {
+                "access_control_translation": {
+                 "block": {
+                  "attributes": {
+                   "owner": {
+                    "required": true,
+                    "type": "string"
+                   }
+                  }
+                 },
+                 "max_items": 1,
+                 "nesting_mode": "list"
+                },
+                "metrics": {
+                 "block": {
+                  "attributes": {
+                   "minutes": {
+                    "optional": true,
+                    "type": "number"
+                   },
+                   "status": {
+                    "optional": true,
+                    "type": "string"
+                   }
+                  }
+                 },
+                 "max_items": 1,
+                 "nesting_mode": "list"
+                },
+                "replication_time": {
+                 "block": {
+                  "attributes": {
+                   "minutes": {
+                    "optional": true,
+                    "type": "number"
+                   },
+                   "status": {
+                    "optional": true,
+                    "type": "string"
+                   }
+                  }
+                 },
+                 "max_items": 1,
+                 "nesting_mode": "list"
+                }
+               }
+              },
+              "max_items": 1,
+              "min_items": 1,
+              "nesting_mode": "list"
+             },
+             "filter": {
+              "block": {
+               "attributes": {
+                "prefix": {
+                 "optional": true,
+                 "type": "string"
+                },
+                "tags": {
+                 "optional": true,
+                 "type": [
+                  "map",
+                  "string"
+                 ]
+                }
+               }
+              },
+              "max_items": 1,
+              "nesting_mode": "list"
+             },
+             "source_selection_criteria": {
+              "block": {
+               "block_types": {
+                "sse_kms_encrypted_objects": {
+                 "block": {
+                  "attributes": {
+                   "enabled": {
+                    "required": true,
+                    "type": "bool"
+                   }
+                  }
+                 },
+                 "max_items": 1,
+                 "nesting_mode": "list"
+                }
+               }
+              },
+              "max_items": 1,
+              "nesting_mode": "list"
+             }
+            }
+           },
+           "min_items": 1,
+           "nesting_mode": "set"
+          }
+         },
+         "deprecated": true
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "server_side_encryption_configuration": {
+        "block": {
+         "block_types": {
+          "rule": {
+           "block": {
+            "attributes": {
+             "bucket_key_enabled": {
+              "optional": true,
+              "type": "bool"
+             }
+            },
+            "block_types": {
+             "apply_server_side_encryption_by_default": {
+              "block": {
+               "attributes": {
+                "kms_master_key_id": {
+                 "optional": true,
+                 "type": "string"
+                },
+                "sse_algorithm": {
+                 "required": true,
+                 "type": "string"
+                }
+               }
+              },
+              "max_items": 1,
+              "min_items": 1,
+              "nesting_mode": "list"
+             }
+            }
+           },
+           "max_items": 1,
+           "min_items": 1,
+           "nesting_mode": "list"
+          }
+         },
+         "deprecated": true
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "timeouts": {
+        "block": {
+         "attributes": {
+          "create": {
+           "optional": true,
+           "type": "string"
+          },
+          "delete": {
+           "optional": true,
+           "type": "string"
+          },
+          "read": {
+           "optional": true,
+           "type": "string"
+          },
+          "update": {
+           "optional": true,
+           "type": "string"
+          }
+         }
+        },
+        "nesting_mode": "single"
+       },
+       "versioning": {
+        "block": {
+         "attributes": {
+          "enabled": {
+           "optional": true,
+           "type": "bool"
+          },
+          "mfa_delete": {
+           "optional": true,
+           "type": "bool"
+          }
+         },
+         "deprecated": true
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       },
+       "website": {
+        "block": {
+         "attributes": {
+          "error_document": {
+           "optional": true,
+           "type": "string"
+          },
+          "index_document": {
+           "optional": true,
+           "type": "string"
+          },
+          "redirect_all_requests_to": {
+           "optional": true,
+           "type": "string"
+          },
+          "routing_rules": {
+           "optional": true,
+           "type": "string"
+          }
+         },
+         "deprecated": true
+        },
+        "max_items": 1,
+        "nesting_mode": "list"
+       }
+      }
+     },
+     "version": 0
+    }
+   }
+  }
+ }
+}

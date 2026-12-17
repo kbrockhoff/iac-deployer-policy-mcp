@@ -9,6 +9,9 @@ from iac_deployer_policy.db.models import (
     Permission,
     Phase,
     Provider,
+    Resolution,
+    SdkCall,
+    SdkCallResolution,
     Version,
 )
 
@@ -151,19 +154,25 @@ class PermissionStore:
     def upsert_resource_type(
         self, provider: str, name: str, *, since: Version, kind: str = "resource"
     ) -> int:
-        """Record a resource type as present from `since`; reopens it if it was removed."""
+        """Record a resource type as present from `since`.
+
+        A no-op if it is already present. If it was removed earlier, a new presence range
+        (a new row) starts at `since`; the old range and its permissions are kept.
+        """
         provider_id = self._provider_id(provider)
-        self.conn.execute(
+        open_row = self.conn.execute(
+            """SELECT id FROM resource_types WHERE provider_id = ? AND kind = ? AND name = ?
+               AND until_version_id IS NULL""",
+            (provider_id, kind, name),
+        ).fetchone()
+        if open_row:
+            return open_row[0]
+        cur = self.conn.execute(
             """INSERT INTO resource_types (provider_id, name, kind, since_version_id)
-               VALUES (?, ?, ?, ?)
-               ON CONFLICT (provider_id, kind, name) DO UPDATE SET until_version_id = NULL""",
+               VALUES (?, ?, ?, ?)""",
             (provider_id, name, kind, self._version_id(provider, since)),
         )
-        return self._one(
-            "SELECT id FROM resource_types WHERE provider_id = ? AND kind = ? AND name = ?",
-            (provider_id, kind, name),
-            f"{provider} {kind} {name!r}",
-        )
+        return cur.lastrowid
 
     def end_resource_type(
         self, provider: str, name: str, *, until: Version, kind: str = "resource"
@@ -171,9 +180,50 @@ class PermissionStore:
         """Mark a resource type as absent from `until` onwards."""
         self.conn.execute(
             """UPDATE resource_types SET until_version_id = ?
-               WHERE provider_id = ? AND kind = ? AND name = ?""",
+               WHERE provider_id = ? AND kind = ? AND name = ? AND until_version_id IS NULL""",
             (self._version_id(provider, until), self._provider_id(provider), kind, name),
         )
+
+    def attributes(self, resource_type_id: int) -> list[tuple]:
+        """(path, is_block, required, optional, computed, deprecated) rows, sorted."""
+        return [
+            tuple(r)
+            for r in self.conn.execute(
+                """SELECT path, is_block, required, optional, computed, deprecated
+                   FROM resource_attributes WHERE resource_type_id = ? ORDER BY path""",
+                (resource_type_id,),
+            )
+        ]
+
+    def replace_attributes(self, resource_type_id: int, rows: Iterable[tuple]) -> bool:
+        """Make a resource type's attributes exactly `rows` (same tuple shape as
+        `attributes`). Returns True if anything changed."""
+        wanted = sorted(tuple(int(v) if isinstance(v, bool) else v for v in r) for r in rows)
+        if wanted == self.attributes(resource_type_id):
+            return False
+        self.conn.execute(
+            "DELETE FROM resource_attributes WHERE resource_type_id = ?", (resource_type_id,)
+        )
+        self.conn.executemany(
+            """INSERT INTO resource_attributes
+                 (resource_type_id, path, is_block, required, optional, computed, deprecated)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            [(resource_type_id, *r) for r in wanted],
+        )
+        return True
+
+    def has_attribute(
+        self, provider: str, resource_type: str, path: str, *, kind: str = "resource"
+    ) -> bool:
+        row = self.conn.execute(
+            """SELECT 1 FROM resource_attributes a
+               JOIN resource_types r ON r.id = a.resource_type_id
+               JOIN providers p ON p.id = r.provider_id
+               WHERE p.name = ? AND r.kind = ? AND r.name = ? AND a.path = ?
+                 AND r.until_version_id IS NULL""",
+            (provider, kind, resource_type, path),
+        ).fetchone()
+        return row is not None
 
     # -- action catalog -----------------------------------------------------
 
@@ -360,12 +410,7 @@ class PermissionStore:
         Re-adding the same mapping only adds provenance. The action must already be
         in the catalog, so every stored permission is a real IAM action.
         """
-        rt_id = self._one(
-            """SELECT r.id FROM resource_types r JOIN providers p ON p.id = r.provider_id
-               WHERE p.name = ? AND r.kind = ? AND r.name = ?""",
-            (provider, kind, resource_type),
-            f"{provider} {kind} {resource_type!r}",
-        )
+        rt_id = self._resource_type_id(provider, resource_type, kind)
         action_id = self._action_id(self._cloud(provider), action)
         since_id = self._version_id(provider, since)
         self.conn.execute(
@@ -475,27 +520,16 @@ class PermissionStore:
                 (status, str(version) if version else None, summary, error, run_id),
             )
 
-    def get_permissions(
-        self,
-        provider: str,
-        resource_type: str,
-        phase: Phase | Operation | str | Iterable[Operation],
-        *,
-        version: Version | None = None,
-        kind: str = "resource",
-        include_conditional: bool = True,
-    ) -> list[Permission]:
-        """Permissions `resource_type` needs for a phase or operations at `version`.
-
-        `version` defaults to the latest ingested release of the provider. Results are
-        sorted by action, then operation, then condition.
-        """
-        operations = _operations(phase)
+    def _resource_type_at(
+        self, provider: str, resource_type: str, kind: str, version: Version | None
+    ) -> dict[str, object]:
+        """Query params for a resource type present at `version` (default: latest),
+        including its id as 'rt_id' and the version as 'major'/'minor'/'patch'."""
         if version is None:
             version = self.latest_version(provider)
             if version is None:
                 raise NotFoundError(f"no ingested versions for provider {provider!r}")
-        params = {
+        params: dict[str, object] = {
             "provider": provider,
             "name": resource_type,
             "kind": kind,
@@ -514,7 +548,274 @@ class PermissionStore:
         if found is None:
             raise NotFoundError(f"{provider} {kind} {resource_type!r} not present in {version}")
         params["rt_id"] = found[0]
+        return params
 
+    def _resource_type_id(self, provider: str, resource_type: str, kind: str) -> int:
+        """The current presence range's row, else the most recent one."""
+        return self._one(
+            """SELECT r.id FROM resource_types r
+               JOIN providers p ON p.id = r.provider_id
+               JOIN provider_versions sv ON sv.id = r.since_version_id
+               WHERE p.name = ? AND r.kind = ? AND r.name = ?
+               ORDER BY r.until_version_id IS NULL DESC, sv.major DESC, sv.minor DESC,
+                        sv.patch DESC
+               LIMIT 1""",
+            (provider, kind, resource_type),
+            f"{provider} {kind} {resource_type!r}",
+        )
+
+    # -- SDK packages and call resolution ----------------------------------------
+
+    def replace_sdk_packages(self, cloud: str, mapping: dict[str, str]) -> None:
+        """Make the package -> SDK client overrides for `cloud` exactly `mapping`."""
+        current = {
+            r[0]: r[1]
+            for r in self.conn.execute(
+                "SELECT package, sdk_client FROM sdk_packages WHERE cloud = ?", (cloud,)
+            )
+        }
+        for package in current.keys() - mapping.keys():
+            self.conn.execute(
+                "DELETE FROM sdk_packages WHERE cloud = ? AND package = ?", (cloud, package)
+            )
+        for package, client in mapping.items():
+            if current.get(package) != client:
+                self.conn.execute(
+                    """INSERT INTO sdk_packages (cloud, package, sdk_client) VALUES (?, ?, ?)
+                       ON CONFLICT (cloud, package)
+                       DO UPDATE SET sdk_client = excluded.sdk_client""",
+                    (cloud, package, client),
+                )
+
+    def sdk_client_for(self, cloud: str, package: str) -> str | None:
+        """Catalog SDK client for an SDK package: explicit override, else the client whose
+        name minus hyphens equals the package (e.g. 'ecrpublic' -> 'ecr-public')."""
+        row = self.conn.execute(
+            "SELECT sdk_client FROM sdk_packages WHERE cloud = ? AND package = ?",
+            (cloud, package),
+        ).fetchone()
+        if row:
+            return row[0]
+        row = self.conn.execute(
+            """SELECT DISTINCT m.client FROM catalog_operation_sdk_methods m
+               JOIN catalog_operations o ON o.id = m.operation_id
+               JOIN catalog_services s ON s.id = o.service_id
+               WHERE s.cloud = ? AND replace(m.client, '-', '') = ?
+               ORDER BY m.client LIMIT 1""",
+            (cloud, package),
+        ).fetchone()
+        return row[0] if row else None
+
+    def resolve_sdk_call(self, cloud: str, package: str, api_operation: str) -> SdkCallResolution:
+        """IAM actions an SDK call needs, via the catalog's operation mapping when present,
+        else an identically named action in the client's main service."""
+        client = self.sdk_client_for(cloud, package)
+        if client:
+            actions = [
+                r[0]
+                for r in self.conn.execute(
+                    """SELECT DISTINCT asvc.prefix || ':' || a.name
+                       FROM catalog_operation_sdk_methods m
+                       JOIN catalog_operations o ON o.id = m.operation_id
+                       JOIN catalog_services s ON s.id = o.service_id
+                       JOIN catalog_operation_actions oa ON oa.operation_id = o.id
+                       JOIN catalog_actions a ON a.id = oa.action_id
+                       JOIN catalog_services asvc ON asvc.id = a.service_id
+                       WHERE s.cloud = ? AND m.client = ? AND o.name = ?
+                       ORDER BY 1""",
+                    (cloud, client, api_operation),
+                )
+            ]
+            if actions:
+                return SdkCallResolution(tuple(actions), Resolution.OPERATION_MAP)
+        prefix = self._main_prefix(cloud, client) if client else None
+        candidate = f"{prefix or package}:{api_operation}"
+        if self.has_catalog_action(cloud, candidate):
+            return SdkCallResolution((candidate,), Resolution.SAME_NAME)
+        return SdkCallResolution((), Resolution.UNMAPPED)
+
+    def _main_prefix(self, cloud: str, client: str) -> str | None:
+        """The service prefix most of a client's operations belong to (e.g.
+        'stepfunctions' -> 'states')."""
+        row = self.conn.execute(
+            """SELECT s.prefix FROM catalog_operation_sdk_methods m
+               JOIN catalog_operations o ON o.id = m.operation_id
+               JOIN catalog_services s ON s.id = o.service_id
+               WHERE s.cloud = ? AND m.client = ?
+               GROUP BY s.prefix ORDER BY count(*) DESC, s.prefix LIMIT 1""",
+            (cloud, client),
+        ).fetchone()
+        return row[0] if row else None
+
+    # -- SDK calls ----------------------------------------------------------------
+
+    def add_sdk_call(
+        self,
+        provider: str,
+        resource_type: str,
+        operation: Operation,
+        package: str,
+        api_operation: str,
+        *,
+        since: Version,
+        source: str,
+        confidence: str,
+        detail: str = "",
+        condition: str = "",
+        kind: str = "resource",
+    ) -> int:
+        """Record that `resource_type` makes SDK call package.api_operation for `operation`
+        from `since` on. Re-adding the same call only adds a site."""
+        rt_id = self._resource_type_id(provider, resource_type, kind)
+        since_id = self._version_id(provider, since)
+        key = (rt_id, str(operation), package, api_operation, condition, since_id)
+        self.conn.execute(
+            """INSERT INTO sdk_calls
+                 (resource_type_id, operation, package, api_operation, condition,
+                  since_version_id)
+               VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+            key,
+        )
+        call_id = self._one(
+            """SELECT id FROM sdk_calls WHERE resource_type_id = ? AND operation = ?
+               AND package = ? AND api_operation = ? AND condition = ?
+               AND since_version_id = ?""",
+            key,
+            "sdk call",
+        )
+        self.conn.execute(
+            """INSERT INTO sdk_call_sites (sdk_call_id, source, confidence, detail)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT (sdk_call_id, source, detail)
+               DO UPDATE SET confidence = excluded.confidence""",
+            (call_id, source, confidence, detail),
+        )
+        return call_id
+
+    def end_sdk_call(self, call_id: int, *, provider: str, until: Version) -> None:
+        self.conn.execute(
+            "UPDATE sdk_calls SET until_version_id = ? WHERE id = ?",
+            (self._version_id(provider, until), call_id),
+        )
+
+    def delete_sdk_call(self, call_id: int) -> None:
+        self.conn.execute("DELETE FROM sdk_calls WHERE id = ?", (call_id,))
+
+    def open_sdk_calls(
+        self, provider: str
+    ) -> dict[tuple[str, str, Operation, str, str, str], tuple[int, Version]]:
+        """Current SDK calls: (kind, resource type, operation, package, api operation,
+        condition) -> (id, since version)."""
+        rows = self.conn.execute(
+            """SELECT c.id, r.kind, r.name, c.operation, c.package, c.api_operation,
+                      c.condition, sv.major, sv.minor, sv.patch
+               FROM sdk_calls c
+               JOIN resource_types r ON r.id = c.resource_type_id
+               JOIN providers p ON p.id = r.provider_id
+               JOIN provider_versions sv ON sv.id = c.since_version_id
+               WHERE p.name = ? AND c.until_version_id IS NULL""",
+            (provider,),
+        )
+        return {
+            (
+                r["kind"],
+                r["name"],
+                Operation(r["operation"]),
+                r["package"],
+                r["api_operation"],
+                r["condition"],
+            ): (r["id"], Version(r["major"], r["minor"], r["patch"]))
+            for r in rows
+        }
+
+    def get_sdk_calls(
+        self,
+        provider: str,
+        resource_type: str,
+        phase: Phase | Operation | str | Iterable[Operation],
+        *,
+        version: Version | None = None,
+        kind: str = "resource",
+    ) -> list[SdkCall]:
+        """SDK calls `resource_type` makes for a phase or operations at `version`."""
+        operations = _operations(phase)
+        params = self._resource_type_at(provider, resource_type, kind, version)
+        placeholders = ", ".join(f":op{i}" for i in range(len(operations)))
+        params.update({f"op{i}": str(op) for i, op in enumerate(operations)})
+        rows = self.conn.execute(
+            f"""SELECT c.package, c.api_operation, c.operation, c.condition,
+                  (SELECT group_concat(cs.detail, char(31)) FROM sdk_call_sites cs
+                    WHERE cs.sdk_call_id = c.id AND cs.detail != '') AS sites,
+                  (SELECT group_concat(cs.source, char(31)) FROM sdk_call_sites cs
+                    WHERE cs.sdk_call_id = c.id) AS sources
+                FROM sdk_calls c
+                JOIN provider_versions sv ON sv.id = c.since_version_id
+                LEFT JOIN provider_versions uv ON uv.id = c.until_version_id
+                WHERE c.resource_type_id = :rt_id AND c.operation IN ({placeholders})
+                  AND {_IN_RANGE}
+                ORDER BY c.package, c.api_operation, c.operation, c.condition""",
+            params,
+        )
+        return [
+            SdkCall(
+                package=r["package"],
+                api_operation=r["api_operation"],
+                operation=Operation(r["operation"]),
+                condition=r["condition"],
+                sites=_split(r["sites"]),
+                sources=_split(r["sources"]),
+            )
+            for r in rows
+        ]
+
+    def unmapped_sdk_calls(
+        self, provider: str, version: Version | None = None
+    ) -> list[tuple[str, str]]:
+        """Distinct (package, api operation) calls present at `version` (default: latest)
+        that resolve to no catalog action."""
+        version = version or self.latest_version(provider)
+        if version is None:
+            return []
+        rows = self.conn.execute(
+            f"""SELECT DISTINCT c.package, c.api_operation
+                FROM sdk_calls c
+                JOIN resource_types r ON r.id = c.resource_type_id
+                JOIN providers p ON p.id = r.provider_id
+                JOIN provider_versions sv ON sv.id = c.since_version_id
+                LEFT JOIN provider_versions uv ON uv.id = c.until_version_id
+                WHERE p.name = :provider AND {_IN_RANGE}
+                ORDER BY 1, 2""",
+            {
+                "provider": provider,
+                "major": version.major,
+                "minor": version.minor,
+                "patch": version.patch,
+            },
+        ).fetchall()
+        cloud = self._cloud(provider)
+        return [
+            (package, api_operation)
+            for package, api_operation in rows
+            if self.resolve_sdk_call(cloud, package, api_operation).method is Resolution.UNMAPPED
+        ]
+
+    def get_permissions(
+        self,
+        provider: str,
+        resource_type: str,
+        phase: Phase | Operation | str | Iterable[Operation],
+        *,
+        version: Version | None = None,
+        kind: str = "resource",
+        include_conditional: bool = True,
+    ) -> list[Permission]:
+        """Permissions `resource_type` needs for a phase or operations at `version`.
+
+        `version` defaults to the latest ingested release of the provider. Results are
+        sorted by action, then operation, then condition.
+        """
+        operations = _operations(phase)
+        params = self._resource_type_at(provider, resource_type, kind, version)
         placeholders = ", ".join(f":op{i}" for i in range(len(operations)))
         params.update({f"op{i}": str(op) for i, op in enumerate(operations)})
         conditional = "" if include_conditional else "AND pm.condition = ''"

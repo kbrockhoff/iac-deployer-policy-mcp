@@ -83,3 +83,35 @@ class Permission:
     @property
     def required(self) -> bool:
         return self.condition == ""
+
+
+class Resolution(StrEnum):
+    """How an SDK call was turned into IAM actions."""
+
+    OPERATION_MAP = "operation_map"
+    """Catalog operation -> authorized actions (authoritative)."""
+    SAME_NAME = "same_name"
+    """No catalog operation; an action with the operation's name exists (low confidence)."""
+    UNMAPPED = "unmapped"
+
+
+@dataclass(frozen=True)
+class SdkCallResolution:
+    actions: tuple[str, ...]
+    method: Resolution
+
+
+@dataclass(frozen=True)
+class SdkCall:
+    """One SDK call a resource type makes for one operation."""
+
+    package: str
+    api_operation: str
+    operation: Operation
+    condition: str
+    sites: tuple[str, ...]
+    sources: tuple[str, ...]
+
+    @property
+    def required(self) -> bool:
+        return self.condition == ""

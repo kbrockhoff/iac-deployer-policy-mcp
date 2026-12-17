@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, field
 
 from iac_deployer_policy.db import PermissionStore, Version
 from iac_deployer_policy.ingest.base import (
-    CatalogService,
+    Catalog,
     ProviderAdapter,
     Snapshot,
     iter_actions,
@@ -58,11 +58,11 @@ class CatalogResult:
         return data
 
 
-def _apply_catalog(
-    store: PermissionStore, cloud: str, services: tuple[CatalogService, ...]
-) -> CatalogResult:
+def _apply_catalog(store: PermissionStore, cloud: str, catalog: Catalog) -> CatalogResult:
     """Upsert the (unversioned) catalog. Operations go last: they can cite any service."""
     result = CatalogResult(cloud=cloud)
+    services = catalog.services
+    store.replace_sdk_packages(cloud, {p.package: p.sdk_client for p in catalog.sdk_packages})
     for service in services:
         store.upsert_catalog_service(
             cloud, service.prefix, service.name, reference_version=service.reference_version
@@ -112,9 +112,9 @@ def ingest_catalog(store: PermissionStore, adapter: ProviderAdapter) -> CatalogR
     """Ingest only the adapter's action catalog (no provider release), recording the run."""
     run_id = store.start_run(adapter.name)
     try:
-        services = adapter.catalog()
+        catalog = adapter.catalog()
         with store.transaction():
-            result = _apply_catalog(store, adapter.cloud, services)
+            result = _apply_catalog(store, adapter.cloud, catalog)
     except Exception as exc:
         store.finish_run(run_id, status="failed", error=f"{exc}")
         raise
@@ -135,7 +135,7 @@ def _type_label(kind: str, name: str) -> str:
 
 def _check(snapshot: Snapshot) -> None:
     """Reject snapshots that are internally inconsistent before touching the DB."""
-    actions = set(iter_actions(snapshot.catalog))
+    actions = set(iter_actions(snapshot.catalog.services))
     types = {(rt.kind, rt.name) for rt in snapshot.resource_types}
     problems = []
     for spec in snapshot.permissions:
@@ -202,6 +202,18 @@ def _apply(store: PermissionStore, adapter: ProviderAdapter, snapshot: Snapshot)
         else:
             store.end_resource_type(name, rt_name, until=release.version, kind=kind)
         result.resource_types_removed.append(_type_label(kind, rt_name))
+
+    # Attributes describe the latest release only, so they are replaced in place.
+    current_types = store.open_resource_types(name)
+    for rt in snapshot.resource_types:
+        rt_id, _ = current_types[(rt.kind, rt.name)]
+        store.replace_attributes(
+            rt_id,
+            (
+                (a.path, a.is_block, a.required, a.optional, a.computed, a.deprecated)
+                for a in rt.attributes
+            ),
+        )
 
     # Permissions: same reconciliation, keyed independently of provenance.
     existing = store.open_permissions(name)

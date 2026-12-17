@@ -76,10 +76,36 @@ class CatalogService:
 
 
 @dataclass(frozen=True)
+class SdkPackage:
+    """Maps an SDK package name to the catalog's SDK client name when they differ."""
+
+    package: str
+    sdk_client: str
+
+
+@dataclass(frozen=True)
+class Catalog:
+    services: tuple[CatalogService, ...] = ()
+    sdk_packages: tuple[SdkPackage, ...] = ()
+
+
+@dataclass(frozen=True)
+class AttributeSpec:
+    path: str
+    """Flattened path; nested blocks joined with '.', e.g. 'versioning.enabled'."""
+    is_block: bool = False
+    required: bool = False
+    optional: bool = False
+    computed: bool = False
+    deprecated: bool = False
+
+
+@dataclass(frozen=True)
 class ResourceTypeSpec:
     name: str
     kind: str = "resource"
     """'resource' or 'data_source'."""
+    attributes: tuple[AttributeSpec, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -104,7 +130,7 @@ class PermissionSpec:
 @dataclass(frozen=True)
 class Snapshot:
     release: Release
-    catalog: tuple[CatalogService, ...] = ()
+    catalog: Catalog = Catalog()
     resource_types: tuple[ResourceTypeSpec, ...] = ()
     permissions: tuple[PermissionSpec, ...] = field(default=())
 
@@ -119,7 +145,7 @@ class ProviderAdapter(Protocol):
     cloud: str
     """Action catalog namespace the provider's permissions use, e.g. 'aws'."""
 
-    def catalog(self) -> tuple[CatalogService, ...]:
+    def catalog(self) -> Catalog:
         """The cloud action catalog the provider's permissions refer to."""
         ...
 

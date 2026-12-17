@@ -39,14 +39,31 @@ def schema_version(conn: sqlite3.Connection) -> int:
 
 
 def migrate(conn: sqlite3.Connection) -> int:
-    """Apply pending migrations; return the resulting schema version."""
+    """Apply pending migrations; return the resulting schema version.
+
+    Foreign keys are disabled while migrations run (SQLite's procedure for table
+    rebuilds) and checked before each migration commits.
+    """
     current = schema_version(conn)
-    for version, sql in _migrations():
-        if version <= current:
-            continue
-        # executescript commits any open transaction, so wrap each migration explicitly.
-        conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {version};\nCOMMIT;")
-        current = version
+    pending = [(v, sql) for v, sql in _migrations() if v > current]
+    if not pending:
+        return current
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF")  # no-op inside a transaction, so set it first
+    try:
+        for version, sql in pending:
+            # executescript commits any open transaction, so wrap each migration explicitly.
+            conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {version};")
+            violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                conn.rollback()
+                raise RuntimeError(
+                    f"migration {version} leaves foreign key violations: {violations[:5]}"
+                )
+            conn.commit()
+            current = version
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
     return current
 
 

@@ -7,6 +7,9 @@ from iac_deployer_policy.db.models import (
     Permission,
     Phase,
     Provider,
+    Resolution,
+    SdkCall,
+    SdkCallResolution,
     Version,
 )
 from iac_deployer_policy.db.store import PermissionStore
@@ -18,7 +21,10 @@ __all__ = [
     "PermissionStore",
     "Phase",
     "Provider",
+    "Resolution",
     "SchemaVersionError",
+    "SdkCall",
+    "SdkCallResolution",
     "Version",
     "connect",
     "init_db",

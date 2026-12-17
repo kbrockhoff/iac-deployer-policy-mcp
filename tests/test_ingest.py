@@ -6,6 +6,7 @@ import pytest
 from iac_deployer_policy.db import Operation, PermissionStore, Phase, Version, connect
 from iac_deployer_policy.ingest import cli
 from iac_deployer_policy.ingest.base import (
+    Catalog,
     CatalogAction,
     CatalogConditionKey,
     CatalogResourceType,
@@ -19,24 +20,29 @@ from iac_deployer_policy.ingest.runner import IngestError, ingest
 
 V1, V2 = Version(1, 0, 0), Version(1, 1, 0)
 
-CATALOG = (
-    CatalogService(
-        prefix="s3",
-        name="Amazon S3",
-        resource_types=(CatalogResourceType("bucket", "arn:${Partition}:s3:::${BucketName}"),),
-        condition_keys=(CatalogConditionKey("s3:x-amz-acl", "String"),),
-        actions=tuple(
-            CatalogAction(
-                name, access_level="Write", resource_types=(("bucket", True),), condition_keys=keys
-            )
-            for name, keys in [
-                ("ListBucket", ()),
-                ("GetBucketAcl", ()),
-                ("GetBucketTagging", ()),
-                ("CreateBucket", ("s3:x-amz-acl",)),
-                ("PutBucketTagging", ()),
-                ("DeleteBucket", ()),
-            ]
+CATALOG = Catalog(
+    services=(
+        CatalogService(
+            prefix="s3",
+            name="Amazon S3",
+            resource_types=(CatalogResourceType("bucket", "arn:${Partition}:s3:::${BucketName}"),),
+            condition_keys=(CatalogConditionKey("s3:x-amz-acl", "String"),),
+            actions=tuple(
+                CatalogAction(
+                    name,
+                    access_level="Write",
+                    resource_types=(("bucket", True),),
+                    condition_keys=keys,
+                )
+                for name, keys in [
+                    ("ListBucket", ()),
+                    ("GetBucketAcl", ()),
+                    ("GetBucketTagging", ()),
+                    ("CreateBucket", ("s3:x-amz-acl",)),
+                    ("PutBucketTagging", ()),
+                    ("DeleteBucket", ()),
+                ]
+            ),
         ),
     ),
 )
@@ -312,6 +318,72 @@ def test_cli_run_uses_registered_adapter(tmp_path, monkeypatch, capsys):
     store.close()
 
 
-def test_cli_run_reports_unimplemented_adapter(tmp_path, capsys):
-    assert cli.main(["run", "aws", "--db", str(tmp_path / "x.sqlite")]) == 1
-    assert "--catalog-only" in capsys.readouterr().err
+# -- resource type removed and re-added (deppolicy-acr.17) ----------------------------
+
+
+def test_readded_resource_type_has_gap(empty_store):
+    v3 = Version(1, 2, 0)
+    ingest(empty_store, FakeAdapter(BASE))  # 1.0.0: aws_s3_legacy present
+    ingest(empty_store, FakeAdapter(NEXT))  # 1.1.0: removed
+    readded = replace(
+        BASE,
+        release=Release(v3, "v1.2.0"),
+        permissions=(
+            *(p for p in BASE.permissions if p.resource_type != "aws_s3_legacy"),
+            perm(Operation.READ, "s3:GetBucketTagging", rt="aws_s3_legacy"),
+        ),
+    )
+    result = ingest(empty_store, FakeAdapter(readded))  # 1.2.0: back, different mapping
+    assert "aws_s3_legacy" in result.resource_types_added
+
+    assert actions(empty_store, Phase.PLAN, V1, rt="aws_s3_legacy") == {"s3:ListBucket"}
+    with pytest.raises(LookupError):
+        actions(empty_store, Phase.PLAN, V2, rt="aws_s3_legacy")
+    with pytest.raises(LookupError):
+        actions(empty_store, Phase.PLAN, Version(1, 1, 5), rt="aws_s3_legacy")
+    assert actions(empty_store, Phase.PLAN, v3, rt="aws_s3_legacy") == {"s3:GetBucketTagging"}
+
+    rows = empty_store.conn.execute(
+        "SELECT count(*) FROM resource_types WHERE name = 'aws_s3_legacy'"
+    ).fetchone()[0]
+    assert rows == 2
+    before = dump(empty_store)
+    assert not ingest(empty_store, FakeAdapter(readded)).changed
+    assert dump(empty_store) == before
+
+
+def test_range_migration_keeps_children(tmp_path):
+    """Rebuilding resource_types must not cascade-delete permissions or attributes."""
+    import sqlite3
+
+    from iac_deployer_policy.db.connection import _configure, _migrations, migrate
+
+    path = tmp_path / "v5.sqlite"
+    conn = _configure(sqlite3.connect(path))
+    for version, sql in _migrations()[:5]:
+        conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {version};\nCOMMIT;")
+    store = PermissionStore(conn)
+    ingest(store, FakeAdapter(BASE))
+    store.conn.execute(
+        """INSERT INTO resource_attributes VALUES
+           ((SELECT id FROM resource_types WHERE name = 'aws_s3_legacy'), 'x', 0, 0, 1, 0, 0)"""
+    )
+    store.conn.commit()
+
+    def counts():
+        return [
+            conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
+            for t in (
+                "resource_types",
+                "permissions",
+                "permission_provenance",
+                "resource_attributes",
+            )
+        ]
+
+    before = counts()
+    assert migrate(conn) == len(_migrations())
+    assert counts() == before
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert actions(store, Phase.PLAN, V1) == {"s3:ListBucket", "s3:GetBucketAcl"}
+    conn.close()
