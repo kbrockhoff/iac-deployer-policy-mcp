@@ -1,0 +1,13 @@
+work on deppolicy-acr.4
+
+---
+
+I was envisioning analyzing the provider source code and recording what SDK calls are made for each resource. How does this compare to your current approach?
+
+---
+
+yes, update .6 to store SDK calls, use Go analyzer
+
+---
+
+yes, split it, then commit and push
