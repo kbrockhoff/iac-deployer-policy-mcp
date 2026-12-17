@@ -71,10 +71,12 @@ uv run pytest                # Tests
 uv run deppolicy-mcp --help     # MCP server (stdio)
 uv run deppolicy-ingest init-db # Create/migrate the SQLite schema
 uv run deppolicy-ingest run aws # Ingest the current AWS provider release
+uv run deppolicy-ingest run aws --catalog-only  # AWS action catalog only
 ```
 
 The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
-`./deppolicy.sqlite`. Schema changes are new numbered files in
+`./deppolicy.sqlite`. Downloads are cached in `--cache-dir` (default
+`~/.cache/deppolicy`). Schema changes are new numbered files in
 `src/iac_deployer_policy/db/migrations/` (tracked via `PRAGMA user_version`).
 
 ## Architecture Overview

@@ -4,7 +4,12 @@ import json
 from dataclasses import asdict, dataclass, field
 
 from iac_deployer_policy.db import PermissionStore, Version
-from iac_deployer_policy.ingest.base import ProviderAdapter, Snapshot, iter_actions
+from iac_deployer_policy.ingest.base import (
+    CatalogService,
+    ProviderAdapter,
+    Snapshot,
+    iter_actions,
+)
 
 
 class IngestError(RuntimeError):
@@ -36,6 +41,85 @@ class IngestResult:
         data = asdict(self)
         data["version"] = str(self.version)
         return {k: len(v) if isinstance(v, list) else v for k, v in data.items()}
+
+
+@dataclass
+class CatalogResult:
+    cloud: str
+    services: int = 0
+    actions: int = 0
+    operations: int = 0
+    unresolved: list[str] = field(default_factory=list)
+    """References to actions or resource types missing from the catalog (skipped)."""
+
+    def summary(self) -> dict[str, object]:
+        data = asdict(self)
+        data["unresolved"] = len(self.unresolved)
+        return data
+
+
+def _apply_catalog(
+    store: PermissionStore, cloud: str, services: tuple[CatalogService, ...]
+) -> CatalogResult:
+    """Upsert the (unversioned) catalog. Operations go last: they can cite any service."""
+    result = CatalogResult(cloud=cloud)
+    for service in services:
+        store.upsert_catalog_service(
+            cloud, service.prefix, service.name, reference_version=service.reference_version
+        )
+        for rt in service.resource_types:
+            store.upsert_catalog_resource_type(
+                cloud, service.prefix, rt.name, rt.arn_pattern, rt.extra_arn_patterns
+            )
+        value_types = {ck.name: ck.value_type for ck in service.condition_keys}
+        for action in service.actions:
+            qualified = f"{service.prefix}:{action.name}"
+            store.upsert_catalog_action(
+                cloud,
+                qualified,
+                access_level=action.access_level,
+                description=action.description,
+            )
+            for rt_name, required in action.resource_types:
+                if store.has_catalog_resource_type(cloud, service.prefix, rt_name):
+                    store.link_action_resource_type(cloud, qualified, rt_name, required=required)
+                else:
+                    result.unresolved.append(f"{qualified} -> resource type {rt_name}")
+            for key in action.condition_keys:
+                store.link_action_condition_key(
+                    cloud, qualified, key, value_type=value_types.get(key)
+                )
+            result.actions += 1
+        result.services += 1
+    for service in services:
+        for operation in service.operations:
+            op_id = store.upsert_catalog_operation(cloud, service.prefix, operation.name)
+            for action in operation.actions:
+                if store.has_catalog_action(cloud, action):
+                    store.link_operation_action(op_id, cloud, action)
+                else:
+                    result.unresolved.append(
+                        f"operation {service.prefix}:{operation.name} -> action {action}"
+                    )
+            for sdk in operation.sdk_methods:
+                store.link_operation_sdk_method(op_id, sdk.package, sdk.client, sdk.method)
+            result.operations += 1
+    result.unresolved.sort()
+    return result
+
+
+def ingest_catalog(store: PermissionStore, adapter: ProviderAdapter) -> CatalogResult:
+    """Ingest only the adapter's action catalog (no provider release), recording the run."""
+    run_id = store.start_run(adapter.name)
+    try:
+        services = adapter.catalog()
+        with store.transaction():
+            result = _apply_catalog(store, adapter.cloud, services)
+    except Exception as exc:
+        store.finish_run(run_id, status="failed", error=f"{exc}")
+        raise
+    store.finish_run(run_id, status="succeeded", summary=json.dumps(result.summary()))
+    return result
 
 
 def _label(key: tuple) -> str:
@@ -102,27 +186,8 @@ def _apply(store: PermissionStore, adapter: ProviderAdapter, snapshot: Snapshot)
     store.add_version(name, release.version, release.git_ref)
     result = IngestResult(provider=name, version=release.version)
 
-    # Catalog: unversioned, upserted in place.
-    for service in snapshot.catalog:
-        store.upsert_catalog_service(cloud, service.prefix, service.name)
-        for rt in service.resource_types:
-            store.upsert_catalog_resource_type(cloud, service.prefix, rt.name, rt.arn_pattern)
-        value_types = {ck.name: ck.value_type for ck in service.condition_keys}
-        for action in service.actions:
-            qualified = f"{service.prefix}:{action.name}"
-            store.upsert_catalog_action(
-                cloud,
-                qualified,
-                access_level=action.access_level,
-                description=action.description,
-            )
-            for rt_name, required in action.resource_types:
-                store.link_action_resource_type(cloud, qualified, rt_name, required=required)
-            for key in action.condition_keys:
-                store.link_action_condition_key(
-                    cloud, qualified, key, value_type=value_types.get(key)
-                )
-            result.catalog_actions += 1
+    catalog = _apply_catalog(store, cloud, snapshot.catalog)
+    result.catalog_actions = catalog.actions
 
     # Resource types: open new ones, end (or drop, if new in this release) missing ones.
     existing_types = store.open_resource_types(name)

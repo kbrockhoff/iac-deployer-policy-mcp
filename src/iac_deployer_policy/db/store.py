@@ -177,11 +177,15 @@ class PermissionStore:
 
     # -- action catalog -----------------------------------------------------
 
-    def upsert_catalog_service(self, cloud: str, prefix: str, name: str) -> int:
+    def upsert_catalog_service(
+        self, cloud: str, prefix: str, name: str, *, reference_version: str | None = None
+    ) -> int:
         self.conn.execute(
-            """INSERT INTO catalog_services (cloud, prefix, name) VALUES (?, ?, ?)
-               ON CONFLICT (cloud, prefix) DO UPDATE SET name = excluded.name""",
-            (cloud, prefix, name),
+            """INSERT INTO catalog_services (cloud, prefix, name, reference_version)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT (cloud, prefix) DO UPDATE SET
+                 name = excluded.name, reference_version = excluded.reference_version""",
+            (cloud, prefix, name, reference_version),
         )
         return self._service_id(cloud, prefix)
 
@@ -204,7 +208,12 @@ class PermissionStore:
         return self._action_id(cloud, action)
 
     def upsert_catalog_resource_type(
-        self, cloud: str, prefix: str, name: str, arn_pattern: str
+        self,
+        cloud: str,
+        prefix: str,
+        name: str,
+        arn_pattern: str,
+        extra_arn_patterns: Iterable[str] = (),
     ) -> int:
         service_id = self._service_id(cloud, prefix)
         self.conn.execute(
@@ -213,11 +222,32 @@ class PermissionStore:
                ON CONFLICT (service_id, name) DO UPDATE SET arn_pattern = excluded.arn_pattern""",
             (service_id, name, arn_pattern),
         )
-        return self._one(
+        rt_id = self._one(
             "SELECT id FROM catalog_resource_types WHERE service_id = ? AND name = ?",
             (service_id, name),
             f"{cloud} catalog resource type {prefix}:{name}",
         )
+        wanted = [arn_pattern, *extra_arn_patterns]
+        self.conn.execute(
+            f"""DELETE FROM catalog_arn_formats WHERE resource_type_id = ?
+                AND arn_pattern NOT IN ({", ".join("?" * len(wanted))})""",
+            (rt_id, *wanted),
+        )
+        self.conn.executemany(
+            """INSERT OR IGNORE INTO catalog_arn_formats (resource_type_id, arn_pattern)
+               VALUES (?, ?)""",
+            [(rt_id, arn) for arn in wanted],
+        )
+        return rt_id
+
+    def has_catalog_resource_type(self, cloud: str, prefix: str, name: str) -> bool:
+        row = self.conn.execute(
+            """SELECT 1 FROM catalog_resource_types rt
+               JOIN catalog_services s ON s.id = rt.service_id
+               WHERE s.cloud = ? AND s.prefix = ? AND rt.name = ?""",
+            (cloud, prefix, name),
+        ).fetchone()
+        return row is not None
 
     def link_action_resource_type(
         self, cloud: str, action: str, resource_type: str, *, required: bool = False
@@ -256,6 +286,57 @@ class PermissionStore:
                VALUES (?, ?)""",
             (self._action_id(cloud, action), key_id),
         )
+
+    def has_catalog_action(self, cloud: str, action: str) -> bool:
+        try:
+            self._action_id(cloud, action)
+        except (NotFoundError, ValueError):
+            return False
+        return True
+
+    def upsert_catalog_operation(self, cloud: str, prefix: str, name: str) -> int:
+        service_id = self._service_id(cloud, prefix)
+        self.conn.execute(
+            """INSERT INTO catalog_operations (service_id, name) VALUES (?, ?)
+               ON CONFLICT (service_id, name) DO NOTHING""",
+            (service_id, name),
+        )
+        return self._one(
+            "SELECT id FROM catalog_operations WHERE service_id = ? AND name = ?",
+            (service_id, name),
+            f"{cloud} catalog operation {prefix}:{name}",
+        )
+
+    def link_operation_action(self, operation_id: int, cloud: str, action: str) -> None:
+        self.conn.execute(
+            """INSERT OR IGNORE INTO catalog_operation_actions (operation_id, action_id)
+               VALUES (?, ?)""",
+            (operation_id, self._action_id(cloud, action)),
+        )
+
+    def link_operation_sdk_method(
+        self, operation_id: int, package: str, client: str, method: str
+    ) -> None:
+        self.conn.execute(
+            """INSERT OR IGNORE INTO catalog_operation_sdk_methods
+                 (operation_id, package, client, method) VALUES (?, ?, ?, ?)""",
+            (operation_id, package, client, method),
+        )
+
+    def operation_actions(self, cloud: str, prefix: str, operation: str) -> list[str]:
+        """Sorted actions that authorize API `operation` of service `prefix`."""
+        rows = self.conn.execute(
+            """SELECT DISTINCT asvc.prefix || ':' || a.name
+               FROM catalog_operations o
+               JOIN catalog_services s ON s.id = o.service_id
+               JOIN catalog_operation_actions oa ON oa.operation_id = o.id
+               JOIN catalog_actions a ON a.id = oa.action_id
+               JOIN catalog_services asvc ON asvc.id = a.service_id
+               WHERE s.cloud = ? AND s.prefix = ? AND o.name = ?
+               ORDER BY 1""",
+            (cloud, prefix, operation),
+        )
+        return [r[0] for r in rows]
 
     # -- permissions --------------------------------------------------------
 
@@ -441,9 +522,9 @@ class PermissionStore:
             f"""SELECT
                   s.prefix || ':' || a.name AS action,
                   pm.operation, pm.condition, pm.arn_pattern,
-                  (SELECT group_concat(crt.arn_pattern, char(31))
+                  (SELECT group_concat(af.arn_pattern, char(31))
                      FROM catalog_action_resource_types car
-                     JOIN catalog_resource_types crt ON crt.id = car.resource_type_id
+                     JOIN catalog_arn_formats af ON af.resource_type_id = car.resource_type_id
                     WHERE car.action_id = a.id) AS catalog_arns,
                   (SELECT group_concat(ck.name, char(31))
                      FROM catalog_action_condition_keys cak

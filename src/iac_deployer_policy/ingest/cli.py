@@ -5,10 +5,15 @@ import sys
 from pathlib import Path
 
 from iac_deployer_policy import __version__
-from iac_deployer_policy.config import DB_ENV_VAR, default_db_path
+from iac_deployer_policy.config import DB_ENV_VAR, default_cache_dir, default_db_path
 from iac_deployer_policy.db import PermissionStore, connect, init_db
 from iac_deployer_policy.ingest.registry import ADAPTERS, get_adapter
-from iac_deployer_policy.ingest.runner import IngestError, IngestResult, ingest
+from iac_deployer_policy.ingest.runner import (
+    CatalogResult,
+    IngestResult,
+    ingest,
+    ingest_catalog,
+)
 
 
 def _add_db_arg(parser: argparse.ArgumentParser) -> None:
@@ -40,6 +45,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument("provider", choices=sorted(ADAPTERS), help="Terraform provider to ingest.")
     _add_db_arg(run)
+    run.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=None,
+        help="Download cache for ingest sources (default: $XDG_CACHE_HOME/deppolicy or "
+        "~/.cache/deppolicy).",
+    )
+    run.add_argument(
+        "--catalog-only",
+        action="store_true",
+        help="Only ingest the cloud action catalog, not a provider release.",
+    )
     return parser
 
 
@@ -52,15 +69,31 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     init_db(db_path)
     store = PermissionStore(connect(db_path))
+    adapter = get_adapter(args.provider, cache_dir=args.cache_dir or default_cache_dir())
     try:
-        result = ingest(store, get_adapter(args.provider))
-    except (IngestError, NotImplementedError) as exc:
+        if args.catalog_only:
+            output = format_catalog_result(ingest_catalog(store, adapter))
+        else:
+            output = format_result(ingest(store, adapter))
+    except RuntimeError as exc:  # IngestError, NotImplementedError, fetch errors
         print(f"deppolicy-ingest: {exc}", file=sys.stderr)
         return 1
     finally:
         store.close()
-    print(format_result(result))
+    print(output)
     return 0
+
+
+def format_catalog_result(result: CatalogResult) -> str:
+    return "\n".join(
+        [
+            f"{result.cloud} action catalog ingested",
+            f"  services:              {result.services}",
+            f"  actions:               {result.actions}",
+            f"  operations:            {result.operations}",
+            f"  unresolved references: {len(result.unresolved)}",
+        ]
+    )
 
 
 def format_result(result: IngestResult) -> str:

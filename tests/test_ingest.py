@@ -301,7 +301,7 @@ def test_failure_mid_apply_rolls_back(empty_store, monkeypatch):
 
 
 def test_cli_run_uses_registered_adapter(tmp_path, monkeypatch, capsys):
-    monkeypatch.setitem(cli.ADAPTERS, "aws", lambda: FakeAdapter(BASE))
+    monkeypatch.setitem(cli.ADAPTERS, "aws", lambda **_: FakeAdapter(BASE))
     db = tmp_path / "cli.sqlite"
     assert cli.main(["run", "aws", "--db", str(db)]) == 0
     assert "changes ingested" in capsys.readouterr().out
@@ -314,4 +314,4 @@ def test_cli_run_uses_registered_adapter(tmp_path, monkeypatch, capsys):
 
 def test_cli_run_reports_unimplemented_adapter(tmp_path, capsys):
     assert cli.main(["run", "aws", "--db", str(tmp_path / "x.sqlite")]) == 1
-    assert "deppolicy-acr.4" in capsys.readouterr().err
+    assert "--catalog-only" in capsys.readouterr().err

@@ -24,6 +24,8 @@ class Release:
 class CatalogResourceType:
     name: str
     arn_pattern: str
+    extra_arn_patterns: tuple[str, ...] = ()
+    """Further ARN formats for the same resource type (rare)."""
 
 
 @dataclass(frozen=True)
@@ -44,12 +46,33 @@ class CatalogAction:
 
 
 @dataclass(frozen=True)
+class CatalogSdkMethod:
+    package: str
+    """SDK package, e.g. 'Boto3'."""
+    client: str
+    """Client/service name within the SDK, e.g. 's3control'."""
+    method: str
+    """Method name, e.g. 'create_bucket'."""
+
+
+@dataclass(frozen=True)
+class CatalogOperation:
+    name: str
+    """API operation, e.g. 'HeadBucket'."""
+    actions: tuple[str, ...] = ()
+    """Fully qualified actions the operation is authorized by (may span services)."""
+    sdk_methods: tuple[CatalogSdkMethod, ...] = ()
+
+
+@dataclass(frozen=True)
 class CatalogService:
     prefix: str
     name: str
     actions: tuple[CatalogAction, ...] = ()
     resource_types: tuple[CatalogResourceType, ...] = ()
     condition_keys: tuple[CatalogConditionKey, ...] = ()
+    operations: tuple[CatalogOperation, ...] = ()
+    reference_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -96,8 +119,12 @@ class ProviderAdapter(Protocol):
     cloud: str
     """Action catalog namespace the provider's permissions use, e.g. 'aws'."""
 
+    def catalog(self) -> tuple[CatalogService, ...]:
+        """The cloud action catalog the provider's permissions refer to."""
+        ...
+
     def snapshot(self) -> Snapshot:
-        """Describe the provider's current release."""
+        """Describe the provider's current release (including its catalog)."""
         ...
 
 
