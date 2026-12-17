@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "deppolicy",
+  "project_id": "f944645c-2fc5-4fdd-a1d6-227f33fbb0cc"
+}
