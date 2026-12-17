@@ -318,6 +318,82 @@ class PermissionStore:
             (self._version_id(provider, until), permission_id),
         )
 
+    def delete_permission(self, permission_id: int) -> None:
+        self.conn.execute("DELETE FROM permissions WHERE id = ?", (permission_id,))
+
+    def delete_resource_type(self, resource_type_id: int) -> None:
+        """Delete a resource type and (by cascade) its permissions."""
+        self.conn.execute("DELETE FROM resource_types WHERE id = ?", (resource_type_id,))
+
+    def open_resource_types(self, provider: str) -> dict[tuple[str, str], tuple[int, Version]]:
+        """Current resource types: (kind, name) -> (id, since version)."""
+        rows = self.conn.execute(
+            """SELECT r.id, r.kind, r.name, sv.major, sv.minor, sv.patch
+               FROM resource_types r
+               JOIN providers p ON p.id = r.provider_id
+               JOIN provider_versions sv ON sv.id = r.since_version_id
+               WHERE p.name = ? AND r.until_version_id IS NULL""",
+            (provider,),
+        )
+        return {
+            (r["kind"], r["name"]): (r["id"], Version(r["major"], r["minor"], r["patch"]))
+            for r in rows
+        }
+
+    def open_permissions(
+        self, provider: str
+    ) -> dict[tuple[str, str, Operation, str, str], tuple[int, Version]]:
+        """Current permissions: (kind, resource type, operation, action, condition) ->
+        (id, since version)."""
+        rows = self.conn.execute(
+            """SELECT pm.id, r.kind, r.name, pm.operation, s.prefix || ':' || a.name AS action,
+                      pm.condition, sv.major, sv.minor, sv.patch
+               FROM permissions pm
+               JOIN resource_types r ON r.id = pm.resource_type_id
+               JOIN providers p ON p.id = r.provider_id
+               JOIN catalog_actions a ON a.id = pm.action_id
+               JOIN catalog_services s ON s.id = a.service_id
+               JOIN provider_versions sv ON sv.id = pm.since_version_id
+               WHERE p.name = ? AND pm.until_version_id IS NULL""",
+            (provider,),
+        )
+        return {
+            (r["kind"], r["name"], Operation(r["operation"]), r["action"], r["condition"]): (
+                r["id"],
+                Version(r["major"], r["minor"], r["patch"]),
+            )
+            for r in rows
+        }
+
+    # -- ingest runs ----------------------------------------------------------
+
+    def start_run(self, provider: str) -> int:
+        """Record a running ingest and commit immediately."""
+        with self.conn:
+            cur = self.conn.execute(
+                "INSERT INTO ingest_runs (provider, status) VALUES (?, 'running')", (provider,)
+            )
+        return cur.lastrowid
+
+    def finish_run(
+        self,
+        run_id: int,
+        *,
+        status: str,
+        version: Version | None = None,
+        summary: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Record the outcome of an ingest and commit immediately."""
+        with self.conn:
+            self.conn.execute(
+                """UPDATE ingest_runs SET status = ?, version = coalesce(?, version),
+                     summary = ?, error = ?,
+                     finished_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                   WHERE id = ?""",
+                (status, str(version) if version else None, summary, error, run_id),
+            )
+
     def get_permissions(
         self,
         provider: str,

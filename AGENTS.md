@@ -42,6 +42,18 @@ The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
 `./deppolicy.sqlite`. Schema changes are new numbered files in
 `src/iac_deployer_policy/db/migrations/` (tracked via `PRAGMA user_version`).
 
+## Architecture Overview
+
+- `db/` — SQLite schema (numbered migrations) and `PermissionStore`. Permissions are
+  stored per CRUD operation with a provider-version range; plan/apply/destroy are
+  composed at query time.
+- `ingest/` — `deppolicy-ingest`. A provider adapter (`ingest/base.py`
+  `ProviderAdapter`) returns a full `Snapshot` of the provider's current release;
+  `ingest/runner.py` reconciles it with the DB (new rows start at the release,
+  missing rows end at it) and records each run in `ingest_runs`. New providers:
+  add an adapter and register it in `ingest/registry.py`.
+- `server.py` — `deppolicy-mcp`, a FastMCP stdio server over a read-only store.
+
 ## Non-Interactive Shell Commands
 
 **ALWAYS use non-interactive flags** with file operations to avoid hanging on confirmation prompts.

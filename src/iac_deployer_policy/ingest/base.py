@@ -1,0 +1,107 @@
+"""The contract a provider ingest adapter implements.
+
+An adapter describes one provider release as a complete snapshot: the cloud action
+catalog, the resource types in the release, and every permission mapping. The runner
+reconciles that snapshot with the database, so adapters never touch the database and
+never need to know what was ingested before.
+"""
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from iac_deployer_policy.db import Operation, Version
+
+
+@dataclass(frozen=True)
+class Release:
+    version: Version
+    git_ref: str | None = None
+    """Commit or tag the snapshot was taken from."""
+
+
+@dataclass(frozen=True)
+class CatalogResourceType:
+    name: str
+    arn_pattern: str
+
+
+@dataclass(frozen=True)
+class CatalogConditionKey:
+    name: str
+    value_type: str | None = None
+
+
+@dataclass(frozen=True)
+class CatalogAction:
+    name: str
+    """Action name without the service prefix, e.g. 'GetBucketPolicy'."""
+    access_level: str | None = None
+    description: str | None = None
+    resource_types: tuple[tuple[str, bool], ...] = ()
+    """(catalog resource type name, required) pairs."""
+    condition_keys: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class CatalogService:
+    prefix: str
+    name: str
+    actions: tuple[CatalogAction, ...] = ()
+    resource_types: tuple[CatalogResourceType, ...] = ()
+    condition_keys: tuple[CatalogConditionKey, ...] = ()
+
+
+@dataclass(frozen=True)
+class ResourceTypeSpec:
+    name: str
+    kind: str = "resource"
+    """'resource' or 'data_source'."""
+
+
+@dataclass(frozen=True)
+class PermissionSpec:
+    resource_type: str
+    operation: Operation
+    action: str
+    """Fully qualified, e.g. 's3:GetBucketPolicy'."""
+    source: str
+    confidence: str
+    kind: str = "resource"
+    condition: str = ""
+    arn_pattern: str | None = None
+    detail: str = ""
+
+    @property
+    def key(self) -> tuple[str, str, Operation, str, str]:
+        """Identity of the mapping, independent of provenance."""
+        return (self.kind, self.resource_type, self.operation, self.action, self.condition)
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    release: Release
+    catalog: tuple[CatalogService, ...] = ()
+    resource_types: tuple[ResourceTypeSpec, ...] = ()
+    permissions: tuple[PermissionSpec, ...] = field(default=())
+
+
+class ProviderAdapter(Protocol):
+    """Implement this (and register it) to support a new Terraform provider."""
+
+    name: str
+    """Short provider name, e.g. 'aws'."""
+    source: str
+    """Registry source address, e.g. 'registry.terraform.io/hashicorp/aws'."""
+    cloud: str
+    """Action catalog namespace the provider's permissions use, e.g. 'aws'."""
+
+    def snapshot(self) -> Snapshot:
+        """Describe the provider's current release."""
+        ...
+
+
+def iter_actions(services: Iterable[CatalogService]) -> Iterable[str]:
+    for service in services:
+        for action in service.actions:
+            yield f"{service.prefix}:{action.name}"

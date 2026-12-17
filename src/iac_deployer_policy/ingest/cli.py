@@ -6,9 +6,9 @@ from pathlib import Path
 
 from iac_deployer_policy import __version__
 from iac_deployer_policy.config import DB_ENV_VAR, default_db_path
-from iac_deployer_policy.db import init_db
-
-SUPPORTED_PROVIDERS = ("aws",)
+from iac_deployer_policy.db import PermissionStore, connect, init_db
+from iac_deployer_policy.ingest.registry import ADAPTERS, get_adapter
+from iac_deployer_policy.ingest.runner import IngestError, IngestResult, ingest
 
 
 def _add_db_arg(parser: argparse.ArgumentParser) -> None:
@@ -34,8 +34,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_db_arg(init)
 
-    run = commands.add_parser("run", help="Ingest the current release of a provider.")
-    run.add_argument("provider", choices=SUPPORTED_PROVIDERS, help="Terraform provider to ingest.")
+    run = commands.add_parser(
+        "run",
+        help="Ingest the current release of a provider (creates or migrates the DB first).",
+    )
+    run.add_argument("provider", choices=sorted(ADAPTERS), help="Terraform provider to ingest.")
     _add_db_arg(run)
     return parser
 
@@ -47,11 +50,30 @@ def main(argv: list[str] | None = None) -> int:
         version = init_db(db_path)
         print(f"{db_path}: schema version {version}")
         return 0
-    print(
-        f"Ingest for provider '{args.provider}' into {db_path} is not implemented yet.",
-        file=sys.stderr,
-    )
-    return 1
+    init_db(db_path)
+    store = PermissionStore(connect(db_path))
+    try:
+        result = ingest(store, get_adapter(args.provider))
+    except (IngestError, NotImplementedError) as exc:
+        print(f"deppolicy-ingest: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        store.close()
+    print(format_result(result))
+    return 0
+
+
+def format_result(result: IngestResult) -> str:
+    lines = [
+        f"{result.provider} {result.version}: "
+        + ("changes ingested" if result.changed else "no changes"),
+        f"  catalog actions:        {result.catalog_actions}",
+        f"  resource types added:   {len(result.resource_types_added)}",
+        f"  resource types removed: {len(result.resource_types_removed)}",
+        f"  permissions added:      {len(result.permissions_added)}",
+        f"  permissions removed:    {len(result.permissions_removed)}",
+    ]
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":

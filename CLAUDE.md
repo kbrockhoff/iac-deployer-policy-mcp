@@ -79,7 +79,15 @@ The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
 
 ## Architecture Overview
 
-_Add a brief overview of your project architecture_
+- `db/` — SQLite schema (numbered migrations) and `PermissionStore`. Permissions are
+  stored per CRUD operation with a provider-version range; plan/apply/destroy are
+  composed at query time.
+- `ingest/` — `deppolicy-ingest`. A provider adapter (`ingest/base.py`
+  `ProviderAdapter`) returns a full `Snapshot` of the provider's current release;
+  `ingest/runner.py` reconciles it with the DB (new rows start at the release,
+  missing rows end at it) and records each run in `ingest_runs`. New providers:
+  add an adapter and register it in `ingest/registry.py`.
+- `server.py` — `deppolicy-mcp`, a FastMCP stdio server over a read-only store.
 
 ## Conventions & Patterns
 
