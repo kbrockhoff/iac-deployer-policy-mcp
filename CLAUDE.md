@@ -74,6 +74,15 @@ uv run deppolicy-ingest run aws # Ingest the current AWS provider release
 uv run deppolicy-ingest run aws --catalog-only  # AWS action catalog only
 ```
 
+The Go analyzer (`analyzer/`, its own module) extracts SDK calls per resource from a
+terraform-provider-aws checkout:
+
+```bash
+cd analyzer && go vet ./... && go test ./...      # fixture-based tests
+go run ./cmd/tfsdkcalls -dir <provider-checkout> -version 6.75.0 -git-ref v6.75.0 -out calls.json
+TFSDKCALLS_PROVIDER_DIR=<provider-checkout> go test -run TestRealProvider ./internal/analyze
+```
+
 The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
 `./deppolicy.sqlite`. Downloads are cached in `--cache-dir` (default
 `~/.cache/deppolicy`). Schema changes are new numbered files in
@@ -89,6 +98,10 @@ The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
   `ingest/runner.py` reconciles it with the DB (new rows start at the release,
   missing rows end at it) and records each run in `ingest_runs`. New providers:
   add an adapter and register it in `ingest/registry.py`.
+- `analyzer/` — Go module `tfsdkcalls`: type-checks the provider (`go/packages`), finds
+  resource registrations and CRUD entry points, walks the call graph (including
+  exports.go function aliases and tag interceptors) and emits SDK calls with triggering
+  arguments as JSON (`schema_version` 1) for the Python ingest.
 - `server.py` — `deppolicy-mcp`, a FastMCP stdio server over a read-only store.
 
 ## Conventions & Patterns

@@ -1,0 +1,38 @@
+package thing
+
+import (
+	"context"
+
+	inttypes "example.com/provider/internal/types"
+)
+
+type servicePackage struct{}
+
+func (p *servicePackage) SDKResources(ctx context.Context) []*inttypes.ServicePackageSDKResource {
+	return []*inttypes.ServicePackageSDKResource{
+		{
+			Factory:  resourceThing,
+			TypeName: "aws_thing",
+			Name:     "Thing",
+			Tags:     inttypes.ResourceTagsTypeAndAttribute("Thing", "arn"),
+		},
+		{
+			Factory:  resourceThingInline,
+			TypeName: "aws_thing_inline",
+			Tags:     inttypes.ResourceTagsInline(),
+		},
+	}
+}
+
+func (p *servicePackage) SDKDataSources(ctx context.Context) []*inttypes.ServicePackageSDKResource {
+	return []*inttypes.ServicePackageSDKResource{
+		{Factory: dataSourceThing, TypeName: "aws_thing"},
+		{Factory: dataSourceLocal, TypeName: "aws_local"},
+	}
+}
+
+func (p *servicePackage) FrameworkResources(ctx context.Context) []*inttypes.ServicePackageFrameworkResource {
+	return []*inttypes.ServicePackageFrameworkResource{
+		{Factory: newThingFrameworkResource, TypeName: "aws_thing_fw"},
+	}
+}

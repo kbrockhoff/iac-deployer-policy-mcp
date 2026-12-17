@@ -1,0 +1,842 @@
+package analyze
+
+import (
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/constant"
+	"go/token"
+	"go/types"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+
+	"golang.org/x/tools/go/packages"
+)
+
+const (
+	sdkServicePrefix = "github.com/aws/aws-sdk-go-v2/service/"
+	sdkv2SchemaPath  = "github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	maxSites         = 3
+
+	confidenceHigh   = "high"
+	confidenceMedium = "medium"
+)
+
+// Load type-checks every package under <dir>/internal (the provider's code).
+func Load(dir string) ([]*packages.Package, error) {
+	cfg := &packages.Config{
+		Dir: dir,
+		Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax |
+			packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports,
+	}
+	pkgs, err := packages.Load(cfg, "./internal/...")
+	if err != nil {
+		return nil, err
+	}
+	var errs []error
+	for _, p := range pkgs {
+		for _, e := range p.Errors {
+			errs = append(errs, e)
+		}
+	}
+	if len(errs) > 0 {
+		if len(errs) > 10 {
+			errs = append(errs[:10], fmt.Errorf("... and %d more", len(errs)-10))
+		}
+		return nil, fmt.Errorf("loading provider packages: %w", errors.Join(errs...))
+	}
+	return pkgs, nil
+}
+
+type funcDecl struct {
+	decl *ast.FuncDecl
+	pkg  *packages.Package
+}
+
+// Analyzer indexes the provider's functions and walks resource call graphs.
+type Analyzer struct {
+	root  string
+	fset  *token.FileSet
+	funcs map[*types.Func]*funcDecl
+	// Package-level variables initialised to a provider function, e.g. exports.go's
+	// `FindX = findX`; references to them are followed like calls.
+	funcVars map[*types.Var]*types.Func
+	// servicePackage methods by package path and method name.
+	spMethods map[string]map[string]*types.Func
+}
+
+// New indexes every function declaration in pkgs. root is the provider checkout, used
+// to make file names in call sites relative.
+func New(root string, pkgs []*packages.Package) *Analyzer {
+	a := &Analyzer{
+		root:      root,
+		funcs:     map[*types.Func]*funcDecl{},
+		funcVars:  map[*types.Var]*types.Func{},
+		spMethods: map[string]map[string]*types.Func{},
+	}
+	for _, p := range pkgs {
+		a.fset = p.Fset
+		for _, file := range p.Syntax {
+			for _, d := range file.Decls {
+				if gd, ok := d.(*ast.GenDecl); ok && gd.Tok == token.VAR {
+					a.indexFuncVars(p, gd)
+					continue
+				}
+				fd, ok := d.(*ast.FuncDecl)
+				if !ok || fd.Body == nil {
+					continue
+				}
+				obj, ok := p.TypesInfo.Defs[fd.Name].(*types.Func)
+				if !ok {
+					continue
+				}
+				a.funcs[obj] = &funcDecl{fd, p}
+				if recvName(obj) == "servicePackage" {
+					if a.spMethods[p.PkgPath] == nil {
+						a.spMethods[p.PkgPath] = map[string]*types.Func{}
+					}
+					a.spMethods[p.PkgPath][obj.Name()] = obj
+				}
+			}
+		}
+	}
+	return a
+}
+
+func (a *Analyzer) indexFuncVars(p *packages.Package, gd *ast.GenDecl) {
+	for _, spec := range gd.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok || len(vs.Values) != len(vs.Names) {
+			continue
+		}
+		for i, name := range vs.Names {
+			v, ok := p.TypesInfo.Defs[name].(*types.Var)
+			if !ok {
+				continue
+			}
+			if f := funcOf(p.TypesInfo, vs.Values[i]); f != nil {
+				a.funcVars[v] = f
+			}
+		}
+	}
+}
+
+// Analyze returns the SDK calls of every registered resource and data source.
+func (a *Analyzer) Analyze() Result {
+	regs, warnings := a.registrations()
+	result := Result{SchemaVersion: SchemaVersion, Warnings: warnings}
+	for _, reg := range regs {
+		result.ResourceTypes = append(result.ResourceTypes, a.analyzeResource(reg))
+	}
+	return result
+}
+
+// -- registrations --------------------------------------------------------------------
+
+type registration struct {
+	kind, name, service, framework string
+	tagged                         bool
+	// tagType is the resource type passed to servicePackage.ListTags/UpdateTags
+	// (e.g. IAM "Role"), when the registration names one.
+	tagType string
+	factory *types.Func
+	pkg     *packages.Package
+}
+
+var registrationMethods = map[string][2]string{
+	"SDKResources":         {"resource", "sdkv2"},
+	"SDKDataSources":       {"data_source", "sdkv2"},
+	"FrameworkResources":   {"resource", "framework"},
+	"FrameworkDataSources": {"data_source", "framework"},
+}
+
+func (a *Analyzer) registrations() ([]registration, []string) {
+	var regs []registration
+	var warnings []string
+	for pkgPath, methods := range a.spMethods {
+		for method, obj := range methods {
+			kf, ok := registrationMethods[method]
+			if !ok {
+				continue
+			}
+			fd := a.funcs[obj]
+			info := fd.pkg.TypesInfo
+			ast.Inspect(fd.decl.Body, func(n ast.Node) bool {
+				lit, ok := n.(*ast.CompositeLit)
+				if !ok {
+					return true
+				}
+				fields := keyedFields(lit)
+				typeName, factory := fields["TypeName"], fields["Factory"]
+				if typeName == nil || factory == nil {
+					return true
+				}
+				pos := a.position(lit.Pos())
+				name, ok := stringConst(info, typeName)
+				if !ok {
+					warnings = append(warnings, fmt.Sprintf("%s: TypeName is not a constant", pos))
+					return false
+				}
+				f := funcOf(info, factory)
+				if f == nil {
+					warnings = append(warnings, fmt.Sprintf("%s: %s: factory is not a function", pos, name))
+					return false
+				}
+				tagged, tagType := taggingOf(info, fields["Tags"])
+				regs = append(regs, registration{
+					kind: kf[0], name: name, service: filepath.Base(pkgPath), framework: kf[1],
+					tagged: tagged, tagType: tagType, factory: f, pkg: fd.pkg,
+				})
+				return false
+			})
+		}
+	}
+	sort.Slice(regs, func(i, j int) bool {
+		if regs[i].kind != regs[j].kind {
+			return regs[i].kind < regs[j].kind
+		}
+		return regs[i].name < regs[j].name
+	})
+	sort.Strings(warnings)
+	return regs, warnings
+}
+
+// taggingOf interprets a registration's Tags field. ResourceTagsInline() means the
+// resource manages tags itself, so the interceptors make no calls; otherwise the first
+// string constant argument of ResourceTagsTypeAndAttribute(...) is the tag type.
+func taggingOf(info *types.Info, e ast.Expr) (tagged bool, tagType string) {
+	if e == nil {
+		return false, ""
+	}
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return true, ""
+	}
+	if f := funcOf(info, call.Fun); f != nil {
+		switch f.Name() {
+		case "ResourceTagsInline":
+			return false, ""
+		case "ResourceTagsTypeAndAttribute":
+			if len(call.Args) > 0 {
+				tagType, _ = stringConst(info, call.Args[0])
+			}
+		}
+	}
+	return true, tagType
+}
+
+// -- entry points ---------------------------------------------------------------------
+
+// entry is where an operation starts: a function, or an expression (e.g. a closure
+// assigned to a schema.Resource field).
+type entry struct {
+	op    string
+	fn    *types.Func
+	expr  ast.Expr
+	pkg   *packages.Package
+	label string
+}
+
+var sdkv2CRUDFields = map[string]string{
+	"Create": "create", "CreateContext": "create", "CreateWithoutTimeout": "create",
+	"Read": "read", "ReadContext": "read", "ReadWithoutTimeout": "read",
+	"Update": "update", "UpdateContext": "update", "UpdateWithoutTimeout": "update",
+	"Delete": "delete", "DeleteContext": "delete", "DeleteWithoutTimeout": "delete",
+	// CustomizeDiff runs during plan, which needs only read permissions otherwise.
+	"CustomizeDiff": "read",
+}
+
+var frameworkCRUDMethods = map[string]string{
+	"Create": "create", "Read": "read", "Update": "update", "Delete": "delete",
+	"ModifyPlan": "read",
+}
+
+func (a *Analyzer) entries(reg registration) []entry {
+	if reg.framework == "sdkv2" {
+		return a.sdkv2Entries(reg.factory, 0)
+	}
+	return a.frameworkEntries(reg)
+}
+
+// sdkv2Entries finds the CRUD fields of the schema.Resource built by factory, following
+// calls to other provider functions when the factory delegates.
+func (a *Analyzer) sdkv2Entries(factory *types.Func, depth int) []entry {
+	fd := a.funcs[factory]
+	if fd == nil || depth > 2 {
+		return nil
+	}
+	info := fd.pkg.TypesInfo
+	var found []entry
+	var delegates []*types.Func
+	ast.Inspect(fd.decl.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.CompositeLit:
+			if !isNamed(info.TypeOf(x), sdkv2SchemaPath, "Resource") {
+				return true
+			}
+			for key, value := range keyedFields(x) {
+				op, ok := sdkv2CRUDFields[key]
+				if !ok {
+					continue
+				}
+				e := entry{op: op, expr: value, pkg: fd.pkg, label: factory.Name() + "." + key}
+				if f := funcOf(info, value); f != nil {
+					e.fn, e.label = f, funcLabel(f)
+				}
+				found = append(found, e)
+			}
+		case *ast.CallExpr:
+			if f := funcOf(info, x.Fun); f != nil && a.funcs[f] != nil {
+				delegates = append(delegates, f)
+			}
+		}
+		return true
+	})
+	if len(found) == 0 {
+		for _, d := range delegates {
+			if found = a.sdkv2Entries(d, depth+1); len(found) > 0 {
+				break
+			}
+		}
+	}
+	return found
+}
+
+// frameworkEntries finds the CRUD methods of the type the factory instantiates.
+func (a *Analyzer) frameworkEntries(reg registration) []entry {
+	fd := a.funcs[reg.factory]
+	if fd == nil {
+		return nil
+	}
+	info := fd.pkg.TypesInfo
+	var candidates []*types.Named
+	ast.Inspect(fd.decl.Body, func(n ast.Node) bool {
+		var t types.Type
+		switch x := n.(type) {
+		case *ast.CompositeLit:
+			t = info.TypeOf(x)
+		case *ast.CallExpr: // new(T)
+			if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok && id.Name == "new" && len(x.Args) == 1 {
+				t = info.TypeOf(x.Args[0])
+			}
+		}
+		if named, ok := deref(t).(*types.Named); ok {
+			if _, isStruct := named.Underlying().(*types.Struct); isStruct &&
+				named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == fd.pkg.PkgPath {
+				candidates = append(candidates, named)
+			}
+		}
+		return true
+	})
+	for _, named := range candidates {
+		var found []entry
+		for method, op := range frameworkCRUDMethods {
+			if reg.kind == "data_source" && method != "Read" {
+				continue
+			}
+			obj, _, _ := types.LookupFieldOrMethod(types.NewPointer(named), true, named.Obj().Pkg(), method)
+			if f, ok := obj.(*types.Func); ok {
+				f = f.Origin()
+				found = append(found, entry{op: op, fn: f, pkg: fd.pkg, label: funcLabel(f)})
+			}
+		}
+		if hasOp(found, "read") {
+			return found
+		}
+	}
+	return nil
+}
+
+// -- traversal ------------------------------------------------------------------------
+
+type callKey struct{ pkg, op, cond string }
+
+type collector struct {
+	calls map[callKey]*Call
+}
+
+func (c *collector) add(pkg, op, cond, site, confidence string) {
+	k := callKey{pkg, op, cond}
+	call := c.calls[k]
+	if call == nil {
+		call = &Call{Package: pkg, Operation: op, Condition: cond, Confidence: confidence}
+		c.calls[k] = call
+	}
+	if confidence == confidenceHigh {
+		call.Confidence = confidenceHigh
+	}
+	for _, s := range call.Sites {
+		if s == site {
+			return
+		}
+	}
+	call.Sites = append(call.Sites, site)
+}
+
+// result drops conditional calls that are also reached unconditionally and sorts.
+func (c *collector) result() []Call {
+	var out []Call
+	for k, call := range c.calls {
+		if k.cond != "" {
+			if _, unconditional := c.calls[callKey{k.pkg, k.op, ""}]; unconditional {
+				continue
+			}
+		}
+		sort.Strings(call.Sites)
+		if len(call.Sites) > maxSites {
+			call.Sites = call.Sites[:maxSites]
+		}
+		out = append(out, *call)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		x, y := out[i], out[j]
+		if x.Package != y.Package {
+			return x.Package < y.Package
+		}
+		if x.Operation != y.Operation {
+			return x.Operation < y.Operation
+		}
+		return x.Condition < y.Condition
+	})
+	return out
+}
+
+type walk struct {
+	a          *Analyzer
+	col        *collector
+	confidence string
+	// tagType, when set, selects the matching case of `switch resourceType` in
+	// servicePackage tag methods.
+	tagType string
+	// visited[f] holds the conditions f was walked under; "" (unconditional) subsumes all.
+	visited map[*types.Func]map[string]bool
+}
+
+func (w *walk) visitFunc(f *types.Func, cond string, chain []string) {
+	fd := w.a.funcs[f]
+	if fd == nil {
+		return
+	}
+	seen := w.visited[f]
+	if seen == nil {
+		seen = map[string]bool{}
+		w.visited[f] = seen
+	}
+	if seen[""] || seen[cond] {
+		return
+	}
+	seen[cond] = true
+	w.walkNode(fd.decl.Body, fd.pkg, cond, appendChain(chain, funcLabel(f)))
+}
+
+func (w *walk) walkNode(n ast.Node, pkg *packages.Package, cond string, chain []string) {
+	if n == nil {
+		return
+	}
+	info := pkg.TypesInfo
+	ast.Inspect(n, func(x ast.Node) bool {
+		switch s := x.(type) {
+		case *ast.SwitchStmt:
+			clauses := w.selectTagCases(info, s)
+			if clauses == nil {
+				return true
+			}
+			if s.Init != nil {
+				w.walkNode(s.Init, pkg, cond, chain)
+			}
+			for _, cc := range clauses {
+				for _, stmt := range cc.Body {
+					w.walkNode(stmt, pkg, cond, chain)
+				}
+			}
+			return false
+		case *ast.IfStmt:
+			if s.Init != nil {
+				w.walkNode(s.Init, pkg, cond, chain)
+			}
+			w.walkNode(s.Cond, pkg, cond, chain)
+			inner := cond
+			if inner == "" {
+				inner = guardArgument(info, s)
+			}
+			w.walkNode(s.Body, pkg, inner, chain)
+			// Else branches stay at the outer condition: over-granting is safer than
+			// marking a default-path call as conditional.
+			if s.Else != nil {
+				w.walkNode(s.Else, pkg, cond, chain)
+			}
+			return false
+		case *ast.Ident:
+			var f *types.Func
+			switch obj := info.Uses[s].(type) {
+			case *types.Func:
+				f = obj
+			case *types.Var:
+				f = w.a.funcVars[obj]
+			}
+			if f == nil {
+				return true
+			}
+			f = f.Origin()
+			if svc, op, ok := sdkOperation(f); ok {
+				site := fmt.Sprintf("%s via %s", w.a.position(s.Pos()), strings.Join(chain, " > "))
+				w.col.add(svc, op, cond, site, w.confidence)
+				return true
+			}
+			w.visitFunc(f, cond, chain)
+		}
+		return true
+	})
+}
+
+// selectTagCases returns the clauses of `switch resourceType {...}` matching w.tagType
+// (or the default clause if none match), or nil to walk the switch normally.
+func (w *walk) selectTagCases(info *types.Info, s *ast.SwitchStmt) []*ast.CaseClause {
+	if w.tagType == "" || s.Tag == nil {
+		return nil
+	}
+	id, ok := ast.Unparen(s.Tag).(*ast.Ident)
+	if !ok || id.Name != "resourceType" {
+		return nil
+	}
+	var matched []*ast.CaseClause
+	var fallback *ast.CaseClause
+	for _, stmt := range s.Body.List {
+		cc := stmt.(*ast.CaseClause)
+		if cc.List == nil {
+			fallback = cc
+		}
+		for _, e := range cc.List {
+			if v, ok := stringConst(info, e); ok && v == w.tagType {
+				matched = append(matched, cc)
+			}
+		}
+	}
+	if len(matched) == 0 && fallback != nil {
+		matched = append(matched, fallback)
+	}
+	if matched == nil {
+		matched = []*ast.CaseClause{}
+	}
+	return matched
+}
+
+func (a *Analyzer) analyzeResource(reg registration) ResourceType {
+	rt := ResourceType{
+		Kind: reg.kind, Name: reg.name, Service: reg.service, Framework: reg.framework,
+		Tagged: reg.tagged, Operations: map[string][]Call{},
+	}
+	byOp := map[string][]entry{}
+	for _, e := range a.entries(reg) {
+		byOp[e.op] = append(byOp[e.op], e)
+	}
+	required := []string{"read"}
+	if reg.kind == "resource" {
+		required = []string{"create", "read", "delete"}
+	}
+	for _, op := range required {
+		if len(byOp[op]) == 0 {
+			rt.Unanalysed = append(rt.Unanalysed, fmt.Sprintf("%s: no entry point found", op))
+		}
+	}
+
+	tagging := a.taggingEntries(reg)
+	for _, op := range []string{"create", "read", "update", "delete"} {
+		col := &collector{calls: map[callKey]*Call{}}
+		for _, e := range byOp[op] {
+			w := &walk{a: a, col: col, confidence: confidenceHigh, visited: map[*types.Func]map[string]bool{}}
+			if e.fn != nil {
+				if isSDKv2Noop(e.fn) {
+					continue
+				}
+				if a.funcs[e.fn] == nil {
+					rt.Unanalysed = append(rt.Unanalysed, fmt.Sprintf("%s: %s has no source", op, e.label))
+					continue
+				}
+				w.visitFunc(e.fn, "", nil)
+			} else {
+				w.walkNode(e.expr, e.pkg, "", []string{e.label})
+			}
+		}
+		for _, t := range tagging[op] {
+			w := &walk{
+				a: a, col: col, confidence: confidenceMedium, tagType: reg.tagType,
+				visited: map[*types.Func]map[string]bool{},
+			}
+			w.visitFunc(t.fn, t.cond, []string{"tags interceptor"})
+		}
+		if calls := col.result(); len(calls) > 0 {
+			rt.Operations[op] = calls
+		} else if hasRealEntry(byOp[op]) {
+			rt.NoSDKCalls = append(rt.NoSDKCalls, op)
+		}
+	}
+	sort.Strings(rt.Unanalysed)
+	return rt
+}
+
+type taggingEntry struct {
+	fn   *types.Func
+	cond string
+}
+
+// taggingEntries models the provider's transparent tagging interceptors: after create,
+// read and update they list tags; before update they update tags when tags change.
+func (a *Analyzer) taggingEntries(reg registration) map[string][]taggingEntry {
+	if !reg.tagged || reg.kind != "resource" {
+		return nil
+	}
+	methods := a.spMethods[reg.pkg.PkgPath]
+	out := map[string][]taggingEntry{}
+	if f := methods["ListTags"]; f != nil {
+		for _, op := range []string{"create", "read", "update"} {
+			out[op] = append(out[op], taggingEntry{f, ""})
+		}
+	}
+	if f := methods["UpdateTags"]; f != nil {
+		out["update"] = append(out["update"], taggingEntry{f, "tags"})
+	}
+	return out
+}
+
+// -- SDK calls and guards ---------------------------------------------------------------
+
+// sdkOperation reports whether f invokes an AWS API operation: a method of a service
+// package's Client (or <Op>APIClient interface), or a New<X>Paginator/New<X>Waiter
+// constructor taking an <Op>APIClient.
+func sdkOperation(f *types.Func) (service, operation string, ok bool) {
+	pkg := f.Pkg()
+	if pkg == nil || !strings.HasPrefix(pkg.Path(), sdkServicePrefix) {
+		return "", "", false
+	}
+	service = strings.TrimPrefix(pkg.Path(), sdkServicePrefix)
+	if strings.Contains(service, "/") || !f.Exported() {
+		return "", "", false
+	}
+	sig := f.Type().(*types.Signature)
+	if recv := sig.Recv(); recv != nil {
+		named, isNamed := deref(recv.Type()).(*types.Named)
+		if !isNamed {
+			return "", "", false
+		}
+		name := named.Obj().Name()
+		if (name == "Client" && f.Name() != "Options") || strings.HasSuffix(name, "APIClient") {
+			return service, f.Name(), true
+		}
+		return "", "", false
+	}
+	name := f.Name()
+	if strings.HasPrefix(name, "New") &&
+		(strings.HasSuffix(name, "Paginator") || strings.HasSuffix(name, "Waiter")) &&
+		sig.Params().Len() > 0 {
+		if named, isNamed := deref(sig.Params().At(0).Type()).(*types.Named); isNamed {
+			if client := named.Obj().Name(); strings.HasSuffix(client, "APIClient") {
+				return service, strings.TrimSuffix(client, "APIClient"), true
+			}
+		}
+	}
+	return "", "", false
+}
+
+var sdkv2GuardMethods = map[string]bool{
+	"Get": true, "GetOk": true, "GetOkExists": true, "GetChange": true,
+	"HasChange": true, "HasChanges": true,
+}
+
+var frameworkGuardMethods = map[string]bool{
+	"IsNull": true, "IsUnknown": true, "Equal": true,
+}
+
+// guardArgument returns the Terraform argument(s) an if statement tests, comma-joined:
+// d.GetOk/HasChange/Get("arg") on SDKv2 ResourceData/ResourceDiff, or
+// model.Field.IsNull/IsUnknown/Equal on a framework model field with a tfsdk tag.
+func guardArgument(info *types.Info, s *ast.IfStmt) string {
+	args := map[string]bool{}
+	inspect := func(n ast.Node) {
+		if n == nil {
+			return
+		}
+		ast.Inspect(n, func(x ast.Node) bool {
+			call, ok := x.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok && id.Name == "getTagsIn" {
+				args["tags"] = true
+				return true
+			}
+			sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			switch {
+			case sdkv2GuardMethods[sel.Sel.Name] && isSDKv2Data(info.TypeOf(sel.X)):
+				for _, arg := range call.Args {
+					if v, ok := stringConst(info, arg); ok {
+						args[topLevel(v)] = true
+					}
+				}
+			case sel.Sel.Name == "getTagsIn" || sel.Sel.Name == "GetTagsIn":
+				args["tags"] = true
+			case frameworkGuardMethods[sel.Sel.Name]:
+				if tag := modelFieldTag(info, sel.X); tag != "" {
+					args[tag] = true
+				}
+			}
+			return true
+		})
+	}
+	inspect(s.Init)
+	inspect(s.Cond)
+	out := make([]string, 0, len(args))
+	for k := range args {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return strings.Join(out, ",")
+}
+
+// modelFieldTag returns the tfsdk tag of a struct field selection like plan.Policy.
+func modelFieldTag(info *types.Info, e ast.Expr) string {
+	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	selection, ok := info.Selections[sel]
+	if !ok || selection.Kind() != types.FieldVal {
+		return ""
+	}
+	field := selection.Obj()
+	st, ok := deref(selection.Recv()).Underlying().(*types.Struct)
+	if !ok {
+		return ""
+	}
+	for i := range st.NumFields() {
+		if st.Field(i) == field {
+			return reflect.StructTag(st.Tag(i)).Get("tfsdk")
+		}
+	}
+	return ""
+}
+
+func isSDKv2Data(t types.Type) bool {
+	return isNamed(t, sdkv2SchemaPath, "ResourceData") || isNamed(t, sdkv2SchemaPath, "ResourceDiff")
+}
+
+// topLevel trims an SDKv2 attribute path ("rule.0.id") to its top-level argument.
+func topLevel(path string) string {
+	head, _, _ := strings.Cut(path, ".")
+	return head
+}
+
+// -- helpers ----------------------------------------------------------------------------
+
+func (a *Analyzer) position(p token.Pos) string {
+	pos := a.fset.Position(p)
+	file := pos.Filename
+	if rel, err := filepath.Rel(a.root, file); err == nil {
+		file = rel
+	}
+	return fmt.Sprintf("%s:%d", filepath.ToSlash(file), pos.Line)
+}
+
+func keyedFields(lit *ast.CompositeLit) map[string]ast.Expr {
+	fields := map[string]ast.Expr{}
+	for _, elt := range lit.Elts {
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			if key, ok := kv.Key.(*ast.Ident); ok {
+				fields[key.Name] = kv.Value
+			}
+		}
+	}
+	return fields
+}
+
+func stringConst(info *types.Info, e ast.Expr) (string, bool) {
+	tv, ok := info.Types[e]
+	if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
+		return "", false
+	}
+	return constant.StringVal(tv.Value), true
+}
+
+// funcOf resolves an expression naming a function or method (possibly instantiated).
+func funcOf(info *types.Info, e ast.Expr) *types.Func {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.Ident:
+		if f, ok := info.Uses[x].(*types.Func); ok {
+			return f.Origin()
+		}
+	case *ast.SelectorExpr:
+		if f, ok := info.Uses[x.Sel].(*types.Func); ok {
+			return f.Origin()
+		}
+	case *ast.IndexExpr:
+		return funcOf(info, x.X)
+	case *ast.IndexListExpr:
+		return funcOf(info, x.X)
+	}
+	return nil
+}
+
+func deref(t types.Type) types.Type {
+	if p, ok := t.(*types.Pointer); ok {
+		return p.Elem()
+	}
+	return t
+}
+
+func isNamed(t types.Type, pkgPath, name string) bool {
+	named, ok := deref(t).(*types.Named)
+	return ok && named.Obj().Name() == name && named.Obj().Pkg() != nil &&
+		named.Obj().Pkg().Path() == pkgPath
+}
+
+func recvName(f *types.Func) string {
+	recv := f.Type().(*types.Signature).Recv()
+	if recv == nil {
+		return ""
+	}
+	if named, ok := deref(recv.Type()).(*types.Named); ok {
+		return named.Obj().Name()
+	}
+	return ""
+}
+
+func funcLabel(f *types.Func) string {
+	if r := recvName(f); r != "" {
+		return r + "." + f.Name()
+	}
+	return f.Name()
+}
+
+func appendChain(chain []string, label string) []string {
+	out := make([]string, len(chain), len(chain)+1)
+	copy(out, chain)
+	return append(out, label)
+}
+
+// isSDKv2Noop reports whether f is the SDK's schema.Noop / schema.NoopContext.
+func isSDKv2Noop(f *types.Func) bool {
+	return f.Pkg() != nil && f.Pkg().Path() == sdkv2SchemaPath && strings.HasPrefix(f.Name(), "Noop")
+}
+
+func hasRealEntry(entries []entry) bool {
+	for _, e := range entries {
+		if e.fn == nil || !isSDKv2Noop(e.fn) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasOp(entries []entry, op string) bool {
+	for _, e := range entries {
+		if e.op == op {
+			return true
+		}
+	}
+	return false
+}

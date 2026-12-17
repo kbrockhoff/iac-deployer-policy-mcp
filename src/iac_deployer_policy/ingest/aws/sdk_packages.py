@@ -11,6 +11,7 @@ GO_PACKAGE_CLIENT_OVERRIDES: dict[str, str] = {
     "costexplorer": "ce",
     "databasemigrationservice": "dms",
     "directoryservice": "ds",
+    "directoryservicedata": "ds-data",
     "elasticloadbalancing": "elb",
     "elasticloadbalancingv2": "elbv2",
     "elasticsearchservice": "es",
