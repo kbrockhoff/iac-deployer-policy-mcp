@@ -1,18 +1,20 @@
 """Local stdio MCP server."""
 
 import argparse
+import sys
 from pathlib import Path
 
 from fastmcp import FastMCP
 
 from iac_deployer_policy import __version__
 from iac_deployer_policy.config import DB_ENV_VAR, default_db_path
+from iac_deployer_policy.db import PermissionStore, SchemaVersionError, connect
 
 SERVER_NAME = "iac-deployer-policy"
 
 
-def create_server(db_path: Path) -> FastMCP:
-    """Build the MCP server for the permissions database at db_path."""
+def create_server(store: PermissionStore) -> FastMCP:
+    """Build the MCP server over an open permissions store."""
     mcp = FastMCP(
         name=SERVER_NAME,
         instructions=(
@@ -20,7 +22,7 @@ def create_server(db_path: Path) -> FastMCP:
             "and destroy specific resources, and generates least-privilege policies."
         ),
     )
-    mcp.db_path = db_path  # type: ignore[attr-defined]  # used by tools added later
+    _ = store  # tools registered here close over the store
     return mcp
 
 
@@ -40,10 +42,20 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    create_server(args.db or default_db_path()).run(transport="stdio")
+    try:
+        conn = connect(args.db or default_db_path(), read_only=True)
+    except SchemaVersionError as exc:
+        print(f"deppolicy-mcp: {exc}", file=sys.stderr)
+        return 1
+    store = PermissionStore(conn)
+    try:
+        create_server(store).run(transport="stdio")
+    finally:
+        store.close()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
