@@ -311,3 +311,11 @@ def test_fixtures_follow_conventions():
         main = (d / "main.tf").read_text()
         assert "name_prefix" in main, d
         assert "access_key" not in main and "secret_key" not in main, d
+
+
+def test_record_counts_each_call_once(ingested):
+    seen = [
+        cap.ObservedCall("resource", "aws_iam_role", Operation.READ, "iam", "GetRole", 200),
+        cap.ObservedCall("resource", "aws_iam_role", Operation.READ, "iam", "GetRole", 404),
+    ]
+    assert cap.record(ingested, seen, run_label="x", version=V1) == (1, [])

@@ -249,8 +249,10 @@ def record(
     """Write observed calls as empirical SDK call evidence. Returns (calls written,
     resource types skipped because the database does not have them)."""
     written, skipped = 0, set()
+    # The same call seen with different HTTP statuses is one piece of evidence.
+    unique = {_observed_key(o): o for o in observed}
     with store.transaction():
-        for o in sorted(set(observed), key=_observed_key):
+        for _, o in sorted(unique.items()):
             try:
                 store.add_sdk_call(
                     provider,
