@@ -40,6 +40,15 @@ uv run deppolicy-ingest run aws --sdk-calls calls.json  # ...using existing anal
 uv run deppolicy-ingest run aws --catalog-only  # AWS action catalog only
 ```
 
+Empirical capture runs a fixture from `fixtures/terraform/` against the active AWS
+session (creates and destroys real resources; refuses without `--apply`) and compares
+the SDK calls in the provider's debug log with the database:
+
+```bash
+uv run deppolicy-ingest capture fixtures/terraform/iam_role --apply [--write]
+uv run deppolicy-ingest capture-log tf-debug.log --operation create [--write]
+```
+
 The Go analyzer (`analyzer/`, its own module) extracts SDK calls per resource from a
 terraform-provider-aws checkout:
 

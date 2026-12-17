@@ -1,12 +1,13 @@
 """Command-line entry point for creating and populating the permissions database."""
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
 from iac_deployer_policy import __version__
 from iac_deployer_policy.config import DB_ENV_VAR, default_cache_dir, default_db_path
-from iac_deployer_policy.db import PermissionStore, connect, init_db
+from iac_deployer_policy.db import Operation, PermissionStore, Version, connect, init_db
 from iac_deployer_policy.ingest.registry import ADAPTERS, get_adapter
 from iac_deployer_policy.ingest.runner import (
     CatalogResult,
@@ -64,12 +65,89 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Only ingest the cloud action catalog, not a provider release.",
     )
+    cap = commands.add_parser(
+        "capture",
+        help="Run a Terraform fixture against the active AWS session with debug logging and "
+        "compare the SDK calls observed with the database (creates real resources).",
+    )
+    cap.add_argument("fixture", type=Path, help="Directory with main.tf (and update.tfvars).")
+    _add_db_arg(cap)
+    cap.add_argument(
+        "--apply",
+        action="store_true",
+        help="Actually create, update and destroy the fixture's resources in AWS.",
+    )
+    cap.add_argument("--write", action="store_true", help="Record observed calls as empirical.")
+    cap.add_argument(
+        "--keep-dir",
+        type=Path,
+        default=None,
+        help="Working directory to keep (state and debug logs, which may contain secrets).",
+    )
+
+    caplog = commands.add_parser(
+        "capture-log",
+        help="Compare the SDK calls in an existing TF_LOG=DEBUG log with the database.",
+    )
+    caplog.add_argument("log", type=Path)
+    caplog.add_argument(
+        "--operation",
+        choices=[str(o) for o in Operation],
+        required=True,
+        help="Operation the log's apply calls performed (reads are detected automatically).",
+    )
+    _add_db_arg(caplog)
+    caplog.add_argument("--write", action="store_true", help="Record observed calls as empirical.")
+    caplog.add_argument("--label", default=None, help="Provenance label for --write.")
     return parser
+
+
+def _capture_main(args: argparse.Namespace, db_path: Path) -> int:
+    from iac_deployer_policy import capture
+
+    if args.command == "capture" and not args.apply:
+        steps = ", ".join(s.name for s in capture.fixture_steps(args.fixture))
+        print(
+            f"capture would run terraform in a copy of {args.fixture} ({steps}) against the "
+            "active AWS session, creating and destroying real resources.\n"
+            "Re-run with --apply to proceed.",
+            file=sys.stderr,
+        )
+        return 2
+    store = PermissionStore(connect(db_path, read_only=not args.write))
+    try:
+        if args.command == "capture":
+            result = capture.capture(store, args.fixture, write=args.write, keep_dir=args.keep_dir)
+        else:
+            calls, logged = capture.parse_log(args.log.read_text("utf-8", errors="replace"))
+            op = Operation(args.operation)
+            observed = capture.attribute(calls, {}, op)
+            version = Version.parse(logged) if logged else store.latest_version("aws")
+            reports = capture.compare(
+                store, observed, version=version, operations=sorted({o.operation for o in observed})
+            )
+            result = capture.report_dict(reports)
+            if args.write:
+                result["recorded"], result["skipped_types"] = capture.record(
+                    store,
+                    observed,
+                    run_label=args.label or f"log:{args.log.name}",
+                    version=version,
+                )
+    except (RuntimeError, LookupError) as exc:
+        print(f"deppolicy-ingest: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        store.close()
+    print(json.dumps(result, indent=1, sort_keys=True))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     db_path = args.db or default_db_path()
+    if args.command in ("capture", "capture-log"):
+        return _capture_main(args, db_path)
     if args.command == "init-db":
         version = init_db(db_path)
         print(f"{db_path}: schema version {version}")
