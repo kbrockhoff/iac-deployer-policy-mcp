@@ -105,9 +105,11 @@ sources:
 - **Provider schema.** `terraform providers schema -json` for a pinned provider
   version supplies the canonical list of resources, data sources, and
   arguments.
-- **Provider source analysis.** Static analysis of `terraform-provider-aws` Go
-  source maps each resource's CRUD functions to the AWS SDK operations they
-  call, and from there to IAM actions.
+- **Provider source analysis.** A Go analyzer statically analyses the
+  `terraform-provider-aws` source and records the AWS SDK calls each resource's
+  CRUD functions make, following calls through helper functions. These SDK
+  calls are stored as the primary data. IAM actions are derived from them
+  using the operation-to-action mapping in the Service Authorization Reference.
 - **AWS Service Authorization Reference.** Supplies the authoritative action
   catalog, resource ARN formats, and condition keys, and validates and enriches
   the mappings.
@@ -169,10 +171,11 @@ The candidate tool set is:
 | # | Topic | Decision |
 |---|---|---|
 | 1 | Storage engine | SQLite, as one database file. |
-| 2 | Language and framework | Python, with FastMCP for the MCP server. The ingest utility is also Python. |
+| 2 | Language and framework | Python, with FastMCP for the MCP server. The ingest utility is also Python. The provider source analyzer is a Go program that emits JSON for the Python ingest. |
 | 3 | Deployment model | Local MCP server over stdio. No hosted or remote deployment. |
 | 4 | AWS account for validation | Use the existing active AWS session (the current credentials and profile). The tooling does not create or manage credentials. |
 | 6 | Provider versions | Ingest only the current `terraform-provider-aws` release, from the provider's main branch. Older versions are not loaded. Each new release is ingested as it ships, so version diffs build up from now on. |
+| 7 | What source analysis stores | The SDK calls each resource makes per operation, with call sites. IAM actions are derived from those calls through the catalog, so a catalog update re-derives actions without re-analysing the source. |
 
 ## Open Questions
 
