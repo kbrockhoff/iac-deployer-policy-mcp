@@ -13,9 +13,18 @@ from iac_deployer_policy.db.models import (
     SdkCall,
     SdkCallResolution,
     Version,
+    best_confidence,
+    worst_confidence,
 )
 
 _SEP = "\x1f"  # unit separator for group_concat
+
+
+# Rows that carry evidence (provenance) rows: table -> (row table, evidence table, FK).
+_EVIDENCE = {
+    "permission": ("permissions", "permission_provenance", "permission_id"),
+    "sdk_call": ("sdk_calls", "sdk_call_sites", "sdk_call_id"),
+}
 
 
 class NotFoundError(LookupError):
@@ -48,6 +57,13 @@ class PermissionStore:
 
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
+        self._resolutions: dict[tuple[str, str, str], SdkCallResolution] = {}
+        self._action_details: dict[tuple[str, str], tuple] = {}
+
+    def clear_caches(self) -> None:
+        """Forget cached catalog lookups (call after changing the catalog)."""
+        self._resolutions.clear()
+        self._action_details.clear()
 
     def transaction(self) -> sqlite3.Connection:
         """Context manager that commits on success and rolls back on error."""
@@ -608,7 +624,13 @@ class PermissionStore:
 
     def resolve_sdk_call(self, cloud: str, package: str, api_operation: str) -> SdkCallResolution:
         """IAM actions an SDK call needs, via the catalog's operation mapping when present,
-        else an identically named action in the client's main service."""
+        else an identically named action in the client's main service. Cached."""
+        key = (cloud, package, api_operation)
+        if key not in self._resolutions:
+            self._resolutions[key] = self._resolve_sdk_call(cloud, package, api_operation)
+        return self._resolutions[key]
+
+    def _resolve_sdk_call(self, cloud: str, package: str, api_operation: str) -> SdkCallResolution:
         client = self.sdk_client_for(cloud, package)
         if client:
             actions = [
@@ -747,7 +769,9 @@ class PermissionStore:
                   (SELECT group_concat(cs.detail, char(31)) FROM sdk_call_sites cs
                     WHERE cs.sdk_call_id = c.id AND cs.detail != '') AS sites,
                   (SELECT group_concat(cs.source, char(31)) FROM sdk_call_sites cs
-                    WHERE cs.sdk_call_id = c.id) AS sources
+                    WHERE cs.sdk_call_id = c.id) AS sources,
+                  (SELECT group_concat(cs.confidence, char(31)) FROM sdk_call_sites cs
+                    WHERE cs.sdk_call_id = c.id) AS confidences
                 FROM sdk_calls c
                 JOIN provider_versions sv ON sv.id = c.since_version_id
                 LEFT JOIN provider_versions uv ON uv.id = c.until_version_id
@@ -764,6 +788,7 @@ class PermissionStore:
                 condition=r["condition"],
                 sites=_split(r["sites"]),
                 sources=_split(r["sources"]),
+                confidence=best_confidence(*_split(r["confidences"]) or ("low",)),
             )
             for r in rows
         ]
@@ -811,28 +836,64 @@ class PermissionStore:
     ) -> list[Permission]:
         """Permissions `resource_type` needs for a phase or operations at `version`.
 
-        `version` defaults to the latest ingested release of the provider. Results are
-        sorted by action, then operation, then condition.
+        Combines stored permissions (manual, empirical, rules) with permissions derived
+        from the resource's SDK calls through the catalog. A conditional permission is
+        dropped when the same action is also needed unconditionally for that operation.
+        `version` defaults to the latest ingested release. Sorted by action, operation,
+        condition.
         """
+        merged: dict[tuple[str, Operation, str], Permission] = {}
+
+        def merge(p: Permission) -> None:
+            key = (p.action, p.operation, p.condition)
+            old = merged.get(key)
+            if old is None:
+                merged[key] = p
+                return
+            merged[key] = Permission(
+                action=p.action,
+                operation=p.operation,
+                condition=p.condition,
+                arn_patterns=old.arn_patterns,  # stored overrides are merged first
+                condition_keys=old.condition_keys,
+                sources=tuple(sorted(set(old.sources) | set(p.sources))),
+                sdk_calls=tuple(sorted(set(old.sdk_calls) | set(p.sdk_calls))),
+                confidence=best_confidence(old.confidence, p.confidence),
+            )
+
+        for p in self._stored_permissions(provider, resource_type, phase, version, kind):
+            merge(p)
+        for p in self._derived_permissions(provider, resource_type, phase, version, kind):
+            merge(p)
+
+        unconditional = {(a, op) for (a, op, cond) in merged if cond == ""}
+        result = [
+            p
+            for (action, op, cond), p in merged.items()
+            if cond == "" or (include_conditional and (action, op) not in unconditional)
+        ]
+        return sorted(result, key=lambda p: (p.action, p.operation, p.condition))
+
+    def _stored_permissions(
+        self,
+        provider: str,
+        resource_type: str,
+        phase: Phase | Operation | str | Iterable[Operation],
+        version: Version | None,
+        kind: str,
+    ) -> list[Permission]:
         operations = _operations(phase)
         params = self._resource_type_at(provider, resource_type, kind, version)
         placeholders = ", ".join(f":op{i}" for i in range(len(operations)))
         params.update({f"op{i}": str(op) for i, op in enumerate(operations)})
-        conditional = "" if include_conditional else "AND pm.condition = ''"
         rows = self.conn.execute(
             f"""SELECT
                   s.prefix || ':' || a.name AS action,
                   pm.operation, pm.condition, pm.arn_pattern,
-                  (SELECT group_concat(af.arn_pattern, char(31))
-                     FROM catalog_action_resource_types car
-                     JOIN catalog_arn_formats af ON af.resource_type_id = car.resource_type_id
-                    WHERE car.action_id = a.id) AS catalog_arns,
-                  (SELECT group_concat(ck.name, char(31))
-                     FROM catalog_action_condition_keys cak
-                     JOIN catalog_condition_keys ck ON ck.id = cak.condition_key_id
-                    WHERE cak.action_id = a.id) AS condition_keys,
                   (SELECT group_concat(pp.source, char(31))
-                     FROM permission_provenance pp WHERE pp.permission_id = pm.id) AS sources
+                     FROM permission_provenance pp WHERE pp.permission_id = pm.id) AS sources,
+                  (SELECT group_concat(pp.confidence, char(31))
+                     FROM permission_provenance pp WHERE pp.permission_id = pm.id) AS confidences
                 FROM permissions pm
                 JOIN catalog_actions a ON a.id = pm.action_id
                 JOIN catalog_services s ON s.id = a.service_id
@@ -840,24 +901,120 @@ class PermissionStore:
                 LEFT JOIN provider_versions uv ON uv.id = pm.until_version_id
                 WHERE pm.resource_type_id = :rt_id
                   AND pm.operation IN ({placeholders})
-                  {conditional}
-                  AND {_IN_RANGE}
-                ORDER BY action, pm.operation, pm.condition""",
+                  AND {_IN_RANGE}""",
             params,
-        )
-        return [
-            Permission(
-                action=row["action"],
-                operation=Operation(row["operation"]),
-                condition=row["condition"],
-                arn_patterns=(row["arn_pattern"],)
-                if row["arn_pattern"]
-                else _split(row["catalog_arns"]),
-                condition_keys=_split(row["condition_keys"]),
-                sources=_split(row["sources"]),
+        ).fetchall()
+        cloud = self._cloud(provider)
+        result = []
+        for row in rows:
+            arns, keys, _ = self.action_details(cloud, row["action"])
+            result.append(
+                Permission(
+                    action=row["action"],
+                    operation=Operation(row["operation"]),
+                    condition=row["condition"],
+                    arn_patterns=(row["arn_pattern"],) if row["arn_pattern"] else arns,
+                    condition_keys=keys,
+                    sources=_split(row["sources"]),
+                    confidence=best_confidence(*_split(row["confidences"]) or ("low",)),
+                )
             )
-            for row in rows
-        ]
+        return result
+
+    def _derived_permissions(
+        self,
+        provider: str,
+        resource_type: str,
+        phase: Phase | Operation | str | Iterable[Operation],
+        version: Version | None,
+        kind: str,
+    ) -> list[Permission]:
+        cloud = self._cloud(provider)
+        result = []
+        for call in self.get_sdk_calls(provider, resource_type, phase, version=version, kind=kind):
+            resolution = self.resolve_sdk_call(cloud, call.package, call.api_operation)
+            confidence = call.confidence
+            if resolution.method is Resolution.SAME_NAME:
+                confidence = worst_confidence(confidence, "low")
+            for action in resolution.actions:
+                arns, keys, access_level = self.action_details(cloud, action)
+                condition = call.condition
+                # Secondary tagging actions an operation may authorize (CreateRole ->
+                # iam:TagRole) are only needed when tags are set.
+                if (
+                    not condition
+                    and access_level == "Tagging"
+                    and action.partition(":")[2] != call.api_operation
+                ):
+                    condition = "tags"
+                result.append(
+                    Permission(
+                        action=action,
+                        operation=call.operation,
+                        condition=condition,
+                        arn_patterns=arns,
+                        condition_keys=keys,
+                        sources=call.sources,
+                        sdk_calls=(f"{call.package}.{call.api_operation}",),
+                        confidence=confidence,
+                    )
+                )
+        return result
+
+    def action_details(
+        self, cloud: str, action: str
+    ) -> tuple[tuple[str, ...], tuple[str, ...], str | None]:
+        """(ARN patterns, condition keys, access level) of a catalog action. Cached."""
+        key = (cloud, action)
+        if key not in self._action_details:
+            prefix, name = _split_action(action)
+            row = self.conn.execute(
+                """SELECT a.access_level,
+                     (SELECT group_concat(af.arn_pattern, char(31))
+                        FROM catalog_action_resource_types car
+                        JOIN catalog_arn_formats af
+                          ON af.resource_type_id = car.resource_type_id
+                       WHERE car.action_id = a.id) AS arns,
+                     (SELECT group_concat(ck.name, char(31))
+                        FROM catalog_action_condition_keys cak
+                        JOIN catalog_condition_keys ck ON ck.id = cak.condition_key_id
+                       WHERE cak.action_id = a.id) AS condition_keys
+                   FROM catalog_actions a JOIN catalog_services s ON s.id = a.service_id
+                   WHERE s.cloud = ? AND s.prefix = ? AND a.name = ?""",
+                (cloud, prefix, name),
+            ).fetchone()
+            self._action_details[key] = (
+                (_split(row["arns"]), _split(row["condition_keys"]), row["access_level"])
+                if row
+                else ((), (), None)
+            )
+        return self._action_details[key]
+
+    # -- provenance (reconciliation support) ------------------------------------
+
+    def evidence(self, table: str, provider: str) -> dict[int, dict[tuple[str, str], str]]:
+        """For open rows of `table` ('permission' or 'sdk_call'):
+        row id -> {(source, detail): confidence}."""
+        rows_table, prov_table, fk = _EVIDENCE[table]
+        out: dict[int, dict[tuple[str, str], str]] = {}
+        for r in self.conn.execute(
+            f"""SELECT e.{fk}, e.source, e.detail, e.confidence
+                FROM {prov_table} e
+                JOIN {rows_table} t ON t.id = e.{fk}
+                JOIN resource_types r ON r.id = t.resource_type_id
+                JOIN providers p ON p.id = r.provider_id
+                WHERE p.name = ? AND t.until_version_id IS NULL""",
+            (provider,),
+        ):
+            out.setdefault(r[0], {})[(r[1], r[2])] = r[3]
+        return out
+
+    def remove_evidence(self, table: str, row_id: int, source: str, detail: str) -> None:
+        _, prov_table, fk = _EVIDENCE[table]
+        self.conn.execute(
+            f"DELETE FROM {prov_table} WHERE {fk} = ? AND source = ? AND detail = ?",
+            (row_id, source, detail),
+        )
 
     def required_actions(
         self,

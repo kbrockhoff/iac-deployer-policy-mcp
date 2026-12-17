@@ -53,6 +53,13 @@ def build_parser() -> argparse.ArgumentParser:
         "~/.cache/deppolicy).",
     )
     run.add_argument(
+        "--sdk-calls",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help="Analyzer output (tfsdkcalls JSON) to use instead of running the analyzer.",
+    )
+    run.add_argument(
         "--catalog-only",
         action="store_true",
         help="Only ingest the cloud action catalog, not a provider release.",
@@ -69,7 +76,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     init_db(db_path)
     store = PermissionStore(connect(db_path))
-    adapter = get_adapter(args.provider, cache_dir=args.cache_dir or default_cache_dir())
+    adapter = get_adapter(
+        args.provider,
+        cache_dir=args.cache_dir or default_cache_dir(),
+        sdk_calls_file=args.sdk_calls,
+    )
     try:
         if args.catalog_only:
             output = format_catalog_result(ingest_catalog(store, adapter))
@@ -105,7 +116,13 @@ def format_result(result: IngestResult) -> str:
         f"  resource types removed: {len(result.resource_types_removed)}",
         f"  permissions added:      {len(result.permissions_added)}",
         f"  permissions removed:    {len(result.permissions_removed)}",
+        f"  SDK calls added:        {len(result.sdk_calls_added)}",
+        f"  SDK calls removed:      {len(result.sdk_calls_removed)}",
+        f"  unmapped SDK calls:     {len(result.unmapped_calls)}",
+        f"  warnings:               {len(result.warnings)}",
     ]
+    lines += [f"  unmapped: {c}" for c in result.unmapped_calls]
+    lines += [f"  warning: {w}" for w in result.warnings]
     return "\n".join(lines)
 
 

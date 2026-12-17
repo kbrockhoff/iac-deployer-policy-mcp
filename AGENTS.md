@@ -35,7 +35,8 @@ uv run ruff format --check   # Format check (drop --check to fix)
 uv run pytest                # Tests
 uv run deppolicy-mcp --help     # MCP server (stdio)
 uv run deppolicy-ingest init-db # Create/migrate the SQLite schema
-uv run deppolicy-ingest run aws # Ingest the current AWS provider release
+uv run deppolicy-ingest run aws # Ingest the current AWS provider release (runs the Go analyzer)
+uv run deppolicy-ingest run aws --sdk-calls calls.json  # ...using existing analyzer output
 uv run deppolicy-ingest run aws --catalog-only  # AWS action catalog only
 ```
 
@@ -61,7 +62,11 @@ The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
 - `ingest/` — `deppolicy-ingest`. A provider adapter (`ingest/base.py`
   `ProviderAdapter`) returns a full `Snapshot` of the provider's current release;
   `ingest/runner.py` reconciles it with the DB (new rows start at the release,
-  missing rows end at it) and records each run in `ingest_runs`. New providers:
+  missing rows end at it, scoped to the snapshot's managed provenance sources so manual
+  and empirical entries survive) and records each run in `ingest_runs`. For AWS the
+  snapshot includes SDK calls from the Go analyzer (checked out and run automatically,
+  cached under the cache dir); IAM actions are derived from SDK calls at query time via
+  the catalog's operation map, merged with stored (manual/empirical/rule) permissions. New providers:
   add an adapter and register it in `ingest/registry.py`.
 - `analyzer/` — Go module `tfsdkcalls`: type-checks the provider (`go/packages`), finds
   resource registrations and CRUD entry points, walks the call graph (including

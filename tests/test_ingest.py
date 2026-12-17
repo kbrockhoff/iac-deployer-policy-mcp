@@ -244,6 +244,7 @@ def test_extra_provenance_does_not_count_as_change(empty_store):
     ingest(empty_store, FakeAdapter(BASE))
     with_empirical = replace(
         BASE,
+        managed_sources=frozenset({"source_analysis", "empirical"}),
         permissions=(
             *BASE.permissions,
             perm(Operation.READ, "s3:ListBucket", source="empirical", detail="run-1"),

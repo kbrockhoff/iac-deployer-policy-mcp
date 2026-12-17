@@ -128,11 +128,46 @@ class PermissionSpec:
 
 
 @dataclass(frozen=True)
+class SdkCallSpec:
+    """An SDK call a resource type makes for an operation, found at one site."""
+
+    resource_type: str
+    operation: Operation
+    package: str
+    """SDK service package, e.g. 's3'."""
+    api_operation: str
+    """API operation, e.g. 'HeadBucket'."""
+    source: str
+    confidence: str
+    kind: str = "resource"
+    condition: str = ""
+    detail: str = ""
+    """Call site, e.g. 'internal/service/s3/bucket.go:1790 via resourceBucketRead'."""
+
+    @property
+    def key(self) -> tuple[str, str, Operation, str, str, str]:
+        """Identity of the call, independent of where it was found."""
+        return (
+            self.kind,
+            self.resource_type,
+            self.operation,
+            self.package,
+            self.api_operation,
+            self.condition,
+        )
+
+
+@dataclass(frozen=True)
 class Snapshot:
     release: Release
     catalog: Catalog = Catalog()
     resource_types: tuple[ResourceTypeSpec, ...] = ()
     permissions: tuple[PermissionSpec, ...] = field(default=())
+    sdk_calls: tuple[SdkCallSpec, ...] = ()
+    managed_sources: frozenset[str] = frozenset({"source_analysis"})
+    """Provenance sources this snapshot is authoritative for. Permissions and SDK calls
+    evidenced only by other sources (manual, empirical) are never ended by an ingest."""
+    warnings: tuple[str, ...] = ()
 
 
 class ProviderAdapter(Protocol):

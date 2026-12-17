@@ -79,6 +79,10 @@ class Permission:
     """ARN patterns the action can be scoped to (override, else from the catalog)."""
     condition_keys: tuple[str, ...]
     sources: tuple[str, ...]
+    sdk_calls: tuple[str, ...] = ()
+    """SDK calls ('package.Operation') this action is derived from, if any."""
+    confidence: str = "high"
+    """'high', 'medium' or 'low': the best evidence behind the permission."""
 
     @property
     def required(self) -> bool:
@@ -111,7 +115,20 @@ class SdkCall:
     condition: str
     sites: tuple[str, ...]
     sources: tuple[str, ...]
+    confidence: str = "high"
+    """Best confidence among the call's sites."""
 
     @property
     def required(self) -> bool:
         return self.condition == ""
+
+
+CONFIDENCE_RANK = {"low": 0, "medium": 1, "high": 2}
+
+
+def best_confidence(*values: str) -> str:
+    return max(values, key=lambda v: CONFIDENCE_RANK[v])
+
+
+def worst_confidence(*values: str) -> str:
+    return min(values, key=lambda v: CONFIDENCE_RANK[v])

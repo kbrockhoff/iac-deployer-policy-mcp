@@ -201,6 +201,10 @@ def aws_adapter(monkeypatch, document, tmp_path):
     monkeypatch.setattr(
         "iac_deployer_policy.ingest.aws.fetch_schema", lambda source, version, cache: document
     )
+    monkeypatch.setattr(
+        "iac_deployer_policy.ingest.aws.analyzer_output",
+        lambda *args: {"schema_version": 1, "resource_types": []},
+    )
     return adapter
 
 
