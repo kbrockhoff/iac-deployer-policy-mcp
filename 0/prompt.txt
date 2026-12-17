@@ -1,0 +1,5 @@
+.gitignore was generated from python template, does it need additions to support Go
+
+---
+
+commit and push, then work on .6.3
