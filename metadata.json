@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01MA2YE4FC9SM0ZVA6EMTSD2RJ",
+  "strategy": "manual-commit",
+  "branch": "feat/mvp-aws",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "src/iac_deployer_policy/db/__init__.py",
+    "src/iac_deployer_policy/db/connection.py",
+    "src/iac_deployer_policy/db/migrations/0004_sdk_calls.sql",
+    "src/iac_deployer_policy/db/migrations/0005_resource_attributes.sql",
+    "src/iac_deployer_policy/db/migrations/0006_resource_type_ranges.sql",
+    "src/iac_deployer_policy/db/models.py",
+    "src/iac_deployer_policy/db/store.py",
+    "src/iac_deployer_policy/ingest/aws/__init__.py",
+    "src/iac_deployer_policy/ingest/aws/sdk_packages.py",
+    "src/iac_deployer_policy/ingest/base.py",
+    "src/iac_deployer_policy/ingest/runner.py",
+    "src/iac_deployer_policy/ingest/terraform_schema.py",
+    "tests/fixtures/aws_provider_schema.json",
+    "tests/test_aws_service_reference.py",
+    "tests/test_ingest.py",
+    "tests/test_sdk_calls.py",
+    "tests/test_terraform_schema.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "redaction": {
+    "replacements": 41,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 41,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
