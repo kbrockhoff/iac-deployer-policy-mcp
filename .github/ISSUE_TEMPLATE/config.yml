@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: ODPI Open Data Product Specification 4.2
+    url: https://opendataproducts.org
+    about: The business-facing product standard
+  - name: Bitol Open Data Product Standard
+    url: https://github.com/bitol-io/open-data-product-standard
+    about: The technical product standard
+  - name: Bitol Open Data Contract Standard
+    url: https://github.com/bitol-io/open-data-contract-standard
+    about: The data contract standard
