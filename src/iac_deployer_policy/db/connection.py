@@ -45,26 +45,29 @@ def migrate(conn: sqlite3.Connection) -> int:
     rebuilds) and checked before each migration commits.
     """
     current = schema_version(conn)
-    pending = [(v, sql) for v, sql in _migrations() if v > current]
-    if not pending:
-        return current
+    for version, sql in _migrations():
+        if version > current:
+            _apply(conn, version, sql)
+            current = version
+    return current
+
+
+def _apply(conn: sqlite3.Connection, version: int, sql: str) -> None:
+    """Run one migration with foreign keys off, verify them, then commit."""
     conn.commit()
     conn.execute("PRAGMA foreign_keys = OFF")  # no-op inside a transaction, so set it first
     try:
-        for version, sql in pending:
-            # executescript commits any open transaction, so wrap each migration explicitly.
-            conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {version};")
-            violations = conn.execute("PRAGMA foreign_key_check").fetchall()
-            if violations:
-                conn.rollback()
-                raise RuntimeError(
-                    f"migration {version} leaves foreign key violations: {violations[:5]}"
-                )
-            conn.commit()
-            current = version
+        # executescript commits any open transaction, so wrap the migration explicitly.
+        conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {version};")
+        violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if violations:
+            conn.rollback()
+            raise RuntimeError(
+                f"migration {version} leaves foreign key violations: {violations[:5]}"
+            )
+        conn.commit()
     finally:
         conn.execute("PRAGMA foreign_keys = ON")
-    return current
 
 
 def init_db(path: Path) -> int:

@@ -114,6 +114,7 @@ def get_resource_permissions(
         }
         if not required:
             entry["when_set"] = sorted({a for p in group for a in p.condition.split(",")})
+        entry.update(_scope(group))
         actions.append(entry)
 
     return {
@@ -201,11 +202,27 @@ def explain_permission(
             )
         if calls:
             reason["sdk_calls"] = calls
+        reason.update(_scope([p]))
         reasons.append(reason)
     result["reasons"] = reasons
     result["arn_patterns"] = list(perms[0].arn_patterns)
     result["condition_keys"] = list(perms[0].condition_keys)
     return result
+
+
+def _scope(perms: list[Permission]) -> dict[str, Any]:
+    """Scoping hints: arguments holding the target ARN and condition values to require."""
+    out: dict[str, Any] = {}
+    resource_from = sorted({path for p in perms for path in p.resource_from})
+    if resource_from:
+        out["resource_from"] = resource_from
+    conditions: dict[str, set[str]] = {}
+    for p in perms:
+        for key, values in p.policy_conditions:
+            conditions.setdefault(key, set()).update(values)
+    if conditions:
+        out["policy_conditions"] = {k: sorted(v) for k, v in sorted(conditions.items())}
+    return out
 
 
 def _argument(store: PermissionStore, provider: str, name: str, kind: str, path: str) -> dict:

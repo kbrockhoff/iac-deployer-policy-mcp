@@ -120,6 +120,9 @@ class PermissionSpec:
     condition: str = ""
     arn_pattern: str | None = None
     detail: str = ""
+    resource_from: str | None = None
+    """Comma-joined argument paths holding the target ARN."""
+    policy_conditions: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     @property
     def key(self) -> tuple[str, str, Operation, str, str]:
@@ -164,7 +167,7 @@ class Snapshot:
     resource_types: tuple[ResourceTypeSpec, ...] = ()
     permissions: tuple[PermissionSpec, ...] = field(default=())
     sdk_calls: tuple[SdkCallSpec, ...] = ()
-    managed_sources: frozenset[str] = frozenset({"source_analysis"})
+    managed_sources: frozenset[str] = frozenset({"source_analysis", "rule"})
     """Provenance sources this snapshot is authoritative for. Permissions and SDK calls
     evidenced only by other sources (manual, empirical) are never ended by an ingest."""
     warnings: tuple[str, ...] = ()

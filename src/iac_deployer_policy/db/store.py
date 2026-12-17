@@ -1,7 +1,9 @@
 """Data access for the permissions database."""
 
+import json
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from dataclasses import replace
 
 from iac_deployer_policy.db.models import (
     LIFECYCLE_OPERATIONS,
@@ -33,6 +35,25 @@ class NotFoundError(LookupError):
 
 def _split(value: str | None) -> tuple[str, ...]:
     return tuple(sorted(set(value.split(_SEP)))) if value else ()
+
+
+def _union(a: tuple[str, ...], b: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(sorted(set(a) | set(b)))
+
+
+def _parse_conditions(value: str | None) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    if not value:
+        return ()
+    return tuple((k, tuple(v)) for k, v in sorted(json.loads(value).items()))
+
+
+def _merge_conditions(
+    a: tuple[tuple[str, tuple[str, ...]], ...], b: tuple[tuple[str, tuple[str, ...]], ...]
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    merged: dict[str, set[str]] = {}
+    for key, values in (*a, *b):
+        merged.setdefault(key, set()).update(values)
+    return tuple((k, tuple(sorted(v))) for k, v in sorted(merged.items()))
 
 
 def _split_action(action: str) -> tuple[str, str]:
@@ -420,6 +441,8 @@ class PermissionStore:
         condition: str = "",
         arn_pattern: str | None = None,
         kind: str = "resource",
+        resource_from: str | None = None,
+        policy_conditions: Mapping[str, Iterable[str]] | None = None,
     ) -> int:
         """Record that `resource_type` needs `action` for `operation` from `since` on.
 
@@ -429,14 +452,31 @@ class PermissionStore:
         rt_id = self._resource_type_id(provider, resource_type, kind)
         action_id = self._action_id(self._cloud(provider), action)
         since_id = self._version_id(provider, since)
+        conditions_json = (
+            json.dumps({k: sorted(v) for k, v in sorted(policy_conditions.items())})
+            if policy_conditions
+            else None
+        )
         self.conn.execute(
             """INSERT INTO permissions
                  (resource_type_id, operation, action_id, condition, arn_pattern,
-                  since_version_id)
-               VALUES (?, ?, ?, ?, ?, ?)
+                  since_version_id, resource_from, policy_conditions)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT (resource_type_id, operation, action_id, condition, since_version_id)
-               DO UPDATE SET arn_pattern = coalesce(excluded.arn_pattern, arn_pattern)""",
-            (rt_id, str(operation), action_id, condition, arn_pattern, since_id),
+               DO UPDATE SET
+                 arn_pattern = coalesce(excluded.arn_pattern, arn_pattern),
+                 resource_from = coalesce(excluded.resource_from, resource_from),
+                 policy_conditions = coalesce(excluded.policy_conditions, policy_conditions)""",
+            (
+                rt_id,
+                str(operation),
+                action_id,
+                condition,
+                arn_pattern,
+                since_id,
+                resource_from,
+                conditions_json,
+            ),
         )
         permission_id = self._one(
             """SELECT id FROM permissions WHERE resource_type_id = ? AND operation = ?
@@ -859,6 +899,8 @@ class PermissionStore:
                 sources=tuple(sorted(set(old.sources) | set(p.sources))),
                 sdk_calls=tuple(sorted(set(old.sdk_calls) | set(p.sdk_calls))),
                 confidence=best_confidence(old.confidence, p.confidence),
+                resource_from=_union(old.resource_from, p.resource_from),
+                policy_conditions=_merge_conditions(old.policy_conditions, p.policy_conditions),
             )
 
         for p in self._stored_permissions(provider, resource_type, phase, version, kind):
@@ -866,6 +908,20 @@ class PermissionStore:
         for p in self._derived_permissions(provider, resource_type, phase, version, kind):
             merge(p)
 
+        # An action needed unconditionally supersedes conditional copies of itself for the
+        # same operation, keeping their scoping hints (e.g. a rule's resource_from on
+        # iam:PassRole that RunInstances also requires).
+        for (action, op, cond), p in list(merged.items()):
+            base = merged.get((action, op, ""))
+            if cond and base is not None:
+                merged[(action, op, "")] = replace(
+                    base,
+                    resource_from=_union(base.resource_from, p.resource_from),
+                    policy_conditions=_merge_conditions(
+                        base.policy_conditions, p.policy_conditions
+                    ),
+                    sources=tuple(sorted(set(base.sources) | set(p.sources))),
+                )
         unconditional = {(a, op) for (a, op, cond) in merged if cond == ""}
         result = [
             p
@@ -890,6 +946,7 @@ class PermissionStore:
             f"""SELECT
                   s.prefix || ':' || a.name AS action,
                   pm.operation, pm.condition, pm.arn_pattern,
+                  pm.resource_from, pm.policy_conditions,
                   (SELECT group_concat(pp.source, char(31))
                      FROM permission_provenance pp WHERE pp.permission_id = pm.id) AS sources,
                   (SELECT group_concat(pp.confidence, char(31))
@@ -917,6 +974,10 @@ class PermissionStore:
                     condition_keys=keys,
                     sources=_split(row["sources"]),
                     confidence=best_confidence(*_split(row["confidences"]) or ("low",)),
+                    resource_from=tuple(row["resource_from"].split(","))
+                    if row["resource_from"]
+                    else (),
+                    policy_conditions=_parse_conditions(row["policy_conditions"]),
                 )
             )
         return result

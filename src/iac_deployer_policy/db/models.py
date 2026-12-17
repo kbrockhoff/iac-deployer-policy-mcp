@@ -83,6 +83,11 @@ class Permission:
     """SDK calls ('package.Operation') this action is derived from, if any."""
     confidence: str = "high"
     """'high', 'medium' or 'low': the best evidence behind the permission."""
+    resource_from: tuple[str, ...] = ()
+    """Argument paths whose values are the target ARN (for scoping Resource)."""
+    policy_conditions: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    """IAM condition key -> values a policy should require, e.g.
+    (('iam:AWSServiceName', ('ecs.amazonaws.com',)),)."""
 
     @property
     def required(self) -> bool:

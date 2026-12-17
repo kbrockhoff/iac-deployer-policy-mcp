@@ -353,23 +353,19 @@ def test_readded_resource_type_has_gap(empty_store):
     assert dump(empty_store) == before
 
 
-def test_range_migration_keeps_children(tmp_path):
-    """Rebuilding resource_types must not cascade-delete permissions or attributes."""
-    import sqlite3
+def test_range_migration_keeps_children(db_path):
+    """Rebuilding resource_types (migration 6) must not cascade-delete permissions,
+    provenance or attributes; re-run it on a populated, current database."""
+    from iac_deployer_policy.db.connection import _apply, _migrations, latest_schema_version
 
-    from iac_deployer_policy.db.connection import _configure, _migrations, migrate
-
-    path = tmp_path / "v5.sqlite"
-    conn = _configure(sqlite3.connect(path))
-    for version, sql in _migrations()[:5]:
-        conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {version};\nCOMMIT;")
-    store = PermissionStore(conn)
+    store = PermissionStore(connect(db_path))
+    conn = store.conn
     ingest(store, FakeAdapter(BASE))
-    store.conn.execute(
+    conn.execute(
         """INSERT INTO resource_attributes VALUES
            ((SELECT id FROM resource_types WHERE name = 'aws_s3_legacy'), 'x', 0, 0, 1, 0, 0)"""
     )
-    store.conn.commit()
+    conn.commit()
 
     def counts():
         return [
@@ -383,8 +379,11 @@ def test_range_migration_keeps_children(tmp_path):
         ]
 
     before = counts()
-    assert migrate(conn) == len(_migrations())
+    version, sql = _migrations()[5]
+    assert version == 6
+    _apply(conn, version, sql)
+    conn.execute(f"PRAGMA user_version = {latest_schema_version()}")
     assert counts() == before
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert actions(store, Phase.PLAN, V1) == {"s3:ListBucket", "s3:GetBucketAcl"}
-    conn.close()
+    store.close()

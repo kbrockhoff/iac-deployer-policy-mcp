@@ -81,8 +81,10 @@ def create_server(store: PermissionStore) -> FastMCP:
 
         Returns required_actions (always needed), conditional_actions (action -> the
         arguments that trigger it) and per-action details: operations, ARN patterns for
-        scoping Resource, supported condition keys, confidence and the AWS SDK calls in
-        the provider that need the action.
+        scoping Resource, supported condition keys, confidence, the AWS SDK calls in the
+        provider that need the action, and scoping hints: resource_from (arguments whose
+        values are the target ARN, e.g. kms_key_id or role) and policy_conditions (values
+        to require, e.g. iam:PassedToService or iam:AWSServiceName).
         """
         try:
             return tools.get_resource_permissions(

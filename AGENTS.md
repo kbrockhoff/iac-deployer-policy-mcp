@@ -66,7 +66,12 @@ The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
   and empirical entries survive) and records each run in `ingest_runs`. For AWS the
   snapshot includes SDK calls from the Go analyzer (checked out and run automatically,
   cached under the cache dir); IAM actions are derived from SDK calls at query time via
-  the catalog's operation map, merged with stored (manual/empirical/rule) permissions. New providers:
+  the catalog's operation map, merged with stored (manual/empirical/rule) permissions.
+  Cross-service permissions (KMS on encrypted resources, iam:PassRole, Lambda VPC
+  checks, service-linked roles) come from the curated `ingest/aws/rules.yaml`, expanded
+  per resource at ingest (provenance `rule`) with `resource_from` / `policy_conditions`
+  scoping hints. Check rules against a real schema with
+  `DEPPOLICY_SCHEMA_JSON=<terraform providers schema -json output> uv run pytest tests/test_rules.py`. New providers:
   add an adapter and register it in `ingest/registry.py`.
 - `analyzer/` — Go module `tfsdkcalls`: type-checks the provider (`go/packages`), finds
   resource registrations and CRUD entry points, walks the call graph (including

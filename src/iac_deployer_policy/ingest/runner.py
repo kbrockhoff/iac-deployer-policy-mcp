@@ -253,6 +253,8 @@ def _apply(store: PermissionStore, adapter: ProviderAdapter, snapshot: Snapshot)
             condition=spec.condition,
             arn_pattern=spec.arn_pattern,
             kind=spec.kind,
+            resource_from=spec.resource_from,
+            policy_conditions=dict(spec.policy_conditions) or None,
         )
 
     def add_sdk_call(spec: SdkCallSpec, since: Version) -> None:
@@ -281,6 +283,7 @@ def _apply(store: PermissionStore, adapter: ProviderAdapter, snapshot: Snapshot)
         end=lambda row_id: store.end_permission(row_id, provider=name, until=release.version),
         delete=store.delete_permission,
         label=_label,
+        always_upsert=True,  # few rows; picks up changed scoping hints
     )
     result.sdk_calls_added, result.sdk_calls_removed = _reconcile(
         store,
@@ -323,6 +326,7 @@ def _reconcile(
     end: Callable[[int], None],
     delete: Callable[[int], None],
     label: Callable[[tuple], str],
+    always_upsert: bool = False,
 ) -> tuple[list[str], list[str]]:
     """Make the managed-source evidence of open rows match `specs`.
 
@@ -352,7 +356,7 @@ def _reconcile(
             if source in managed and (source, detail) not in items:
                 store.remove_evidence(table, row_id, source, detail)
         for ev, spec in items.items():
-            if have.get(ev) != spec.confidence:
+            if have.get(ev) != spec.confidence or always_upsert:
                 add(spec, since)
 
     for key in sorted(open_rows.keys() - wanted.keys()):
