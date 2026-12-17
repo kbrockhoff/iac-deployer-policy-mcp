@@ -1,0 +1,27 @@
+generate an intent.md for 
+
+<pasted_content id="2b62">
+MCP server backed by a database with fine-grained permissions needed per
+Terraform resource for the plan, apply, destroy cycle. Includes database
+population ingest utility per terraform provider to keep the database
+up-to-date.
+</pasted_content id="2b62">
+
+ Terraform AWS provider will be the first provider ingested into the database
+
+---
+
+use SQLite and Python with FastMCP, local stdio server, d. use existing active aws session, e. don't know yet, f. only run on main branch
+
+---
+
+ngest only the current terraform-provider-aws release, from the
+  provider's main branch, and don't load older versions.
+
+---
+
+create beads issues from the intent
+
+---
+
+commit
