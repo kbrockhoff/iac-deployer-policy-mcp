@@ -240,19 +240,42 @@ class Scope:
 
 
 @dataclass
-class _Grant:
+class Grant:
+    """One required action with the resources and conditions it is needed on, and why."""
+
+    action: str
+    conditions: dict[str, Any]
     resources: set[str] = field(default_factory=set)
+    resource_types: set[str] = field(default_factory=set)
+    phases: set[str] = field(default_factory=set)
+    required: bool = False
+    """True if any resource type needs it unconditionally (not just when an argument
+    is set)."""
 
 
 @dataclass
 class _Plan:
-    """Accumulates grants for one policy: (action, conditions json) -> resources."""
+    """Accumulates grants for one policy, keyed by (action, conditions json)."""
 
-    grants: dict[tuple[str, str], _Grant] = field(default_factory=dict)
+    grants: dict[tuple[str, str], Grant] = field(default_factory=dict)
 
-    def add(self, action: str, resources: Iterable[str], conditions: dict) -> None:
+    def add(
+        self,
+        action: str,
+        resources: Iterable[str],
+        conditions: dict,
+        *,
+        resource_type: str = "",
+        phases: Iterable[str] = (),
+        required: bool = False,
+    ) -> None:
         key = (action, json.dumps(conditions, sort_keys=True))
-        self.grants.setdefault(key, _Grant()).resources.update(resources)
+        grant = self.grants.setdefault(key, Grant(action, conditions))
+        grant.resources.update(resources)
+        if resource_type:
+            grant.resource_types.add(resource_type)
+        grant.phases.update(phases)
+        grant.required = grant.required or required
 
 
 def _conditions(p: Permission) -> dict[str, dict[str, list[str]]]:
@@ -332,7 +355,7 @@ def _documents(statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return documents
 
 
-def generate_policy(
+def _build(
     store: PermissionStore,
     *,
     resource_types: Iterable[str] = (),
@@ -347,9 +370,11 @@ def generate_policy(
     account: str | None = None,
     region: str | None = None,
     name_prefix: str | None = None,
-    action_wildcards: bool = False,
-) -> dict[str, Any]:
-    """Build least-privilege deployer policies. See the module docstring."""
+    **_ignored: Any,
+) -> tuple[list[list[Phase]], dict[tuple, _Plan], dict[str, Any]]:
+    """Parse inputs and collect the grants for each phase group.
+
+    Returns (groups, plans by group, metadata for the result)."""
     providers = {p.name: p for p in store.list_providers()}
     if provider not in providers or not providers[provider].versions:
         raise PolicyInputError(f"unknown or empty provider {provider!r}")
@@ -411,7 +436,14 @@ def generate_policy(
             for group in groups:
                 ops = set().union(*(LIFECYCLE_OPERATIONS[ph] for ph in group))
                 if p.operation in ops:
-                    plans[tuple(group)].add(p.action, resources, _conditions(p))
+                    plans[tuple(group)].add(
+                        p.action,
+                        resources,
+                        _conditions(p),
+                        resource_type=label,
+                        phases=[str(ph) for ph in group if p.operation in LIFECYCLE_OPERATIONS[ph]],
+                        required=p.required,
+                    )
                     included += 1
         analysed.append(
             {
@@ -427,6 +459,31 @@ def generate_policy(
             f"none of the resource types are in {provider} {resolved}: {sorted(unknown_types)}"
         )
 
+    meta = {
+        "provider": provider,
+        "version": str(resolved),
+        "include_conditional": include_conditional,
+        "review": [
+            {"reason": reason, "actions": sorted(actions), "resource_types": sorted(types)}
+            for reason, (actions, types) in sorted(review.items())
+        ],
+        "resource_types": analysed,
+        "unknown_resource_types": sorted(unknown_types),
+        "warnings": warnings,
+    }
+    return groups, plans, meta
+
+
+def generate_policy(store: PermissionStore, **options: Any) -> dict[str, Any]:
+    """Build least-privilege deployer policies (see the module docstring).
+
+    Options: resource_types, plan_json, hcl, provider, version, phases, separate_phases,
+    include_conditional, partition, account, region, name_prefix, action_wildcards.
+    """
+    groups, plans, meta = _build(store, **options)
+    separate_phases = options.get("separate_phases", False)
+    action_wildcards = options.get("action_wildcards", False)
+    warnings: list[str] = meta.pop("warnings")
     policies = []
     for group in groups:
         statements = _statements(plans[tuple(group)], action_wildcards)
@@ -458,16 +515,13 @@ def generate_policy(
         )
 
     return {
-        "provider": provider,
-        "version": str(resolved),
-        "include_conditional": include_conditional,
+        "provider": meta["provider"],
+        "version": meta["version"],
+        "include_conditional": meta["include_conditional"],
         "policies": policies,
-        "review": [
-            {"reason": reason, "actions": sorted(actions), "resource_types": sorted(types)}
-            for reason, (actions, types) in sorted(review.items())
-        ],
-        "resource_types": analysed,
-        "unknown_resource_types": sorted(unknown_types),
+        "review": meta["review"],
+        "resource_types": meta["resource_types"],
+        "unknown_resource_types": meta["unknown_resource_types"],
         "warnings": sorted(warnings),
     }
 

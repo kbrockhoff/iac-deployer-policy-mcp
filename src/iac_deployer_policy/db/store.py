@@ -381,6 +381,18 @@ class PermissionStore:
             return False
         return True
 
+    def catalog_actions(self, cloud: str) -> list[str]:
+        """Every catalog action of `cloud` as 'prefix:Name', sorted."""
+        return [
+            r[0]
+            for r in self.conn.execute(
+                """SELECT s.prefix || ':' || a.name FROM catalog_actions a
+                   JOIN catalog_services s ON s.id = a.service_id
+                   WHERE s.cloud = ? ORDER BY 1""",
+                (cloud,),
+            )
+        ]
+
     def upsert_catalog_operation(self, cloud: str, prefix: str, name: str) -> int:
         service_id = self._service_id(cloud, prefix)
         self.conn.execute(

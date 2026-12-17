@@ -116,7 +116,10 @@ The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
   (`generate_policy`) takes resource types, `terraform show -json` plans (argument
   presence from the plan's configuration, target ARNs from planned values) or HCL, and
   emits deterministic, size-split IAM documents with ARN scoping, conditions and a
-  `review` list for approximate scoping.
+  `review` list for approximate scoping. `coverage.py` (`check_policy_coverage`) reuses
+  the same requirements (`policy._build`) to evaluate an existing policy: missing,
+  partial, denied, conditional, over-scoped grants and excess actions (wildcards
+  expanded against the catalog).
 - `server.py` — `deppolicy-mcp`, a FastMCP stdio server over a read-only store.
 
 ## Conventions & Patterns

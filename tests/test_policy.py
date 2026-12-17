@@ -2,54 +2,21 @@
 
 import json
 import re
-from dataclasses import replace
 
 import pytest
-from test_rules import attr
-from test_source_analysis import BASE, Adapter
 
 from iac_deployer_policy import policy as pol
-from iac_deployer_policy.db import Operation, PermissionStore, connect
+from iac_deployer_policy.db import Operation
 from iac_deployer_policy.db.models import LIFECYCLE_OPERATIONS, Phase
 from iac_deployer_policy.ingest.aws import rules as r
-from iac_deployer_policy.ingest.runner import ingest
 
 ACCOUNT = "123456789012"
 ROLE_ARN = f"arn:aws:iam::{ACCOUNT}:role/app-instance"
 
 
 @pytest.fixture
-def store(db_path):
-    """BASE (fixture catalog, aws 6.0.0) with rule permissions, plus a service-linked
-    role permission for aws_instance."""
-    rw = PermissionStore(connect(db_path))
-    types = tuple(
-        replace(t, attributes=(attr("iam_instance_profile"), attr("tags")))
-        if t.name == "aws_instance"
-        else replace(t, attributes=(attr("bucket"), attr("tags"), attr("policy")))
-        if t.name == "aws_s3_bucket" and t.kind == "resource"
-        else t
-        for t in BASE.resource_types
-    )
-    actions = {f"{s.prefix}:{a.name}" for s in BASE.catalog.services for a in s.actions}
-    permissions, _ = r.expand_rules(r.load_rules(), types, actions)
-    ingest(rw, Adapter(replace(BASE, resource_types=types, permissions=permissions)))
-    with rw.transaction():
-        rw.upsert_catalog_action("aws", r.SLR_ACTION, access_level="Write")
-        rw.add_permission(
-            "aws",
-            "aws_instance",
-            Operation.CREATE,
-            r.SLR_ACTION,
-            since=BASE.release.version,
-            source="manual",
-            confidence="high",
-            policy_conditions={"iam:AWSServiceName": ["spot.amazonaws.com"]},
-        )
-    rw.close()
-    ro = PermissionStore(connect(db_path, read_only=True))
-    yield ro
-    ro.close()
+def store(policy_store):
+    return policy_store
 
 
 def statements(result, name=None):

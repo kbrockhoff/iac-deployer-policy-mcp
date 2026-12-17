@@ -95,3 +95,46 @@ def store(empty_store):
             confidence="medium",
         )
     return s
+
+
+@pytest.fixture
+def policy_store(db_path):
+    """Read-only store: the source-analysis BASE snapshot (fixture catalog, aws 6.0.0)
+    with rules.yaml permissions and a service-linked role permission for aws_instance.
+    Shared by the generate_policy and check_policy_coverage tests."""
+    from dataclasses import replace
+
+    from test_rules import attr
+    from test_source_analysis import BASE, Adapter
+
+    from iac_deployer_policy.ingest.aws import rules as r
+    from iac_deployer_policy.ingest.runner import ingest
+
+    rw = PermissionStore(connect(db_path))
+    types = tuple(
+        replace(t, attributes=(attr("iam_instance_profile"), attr("tags")))
+        if t.name == "aws_instance"
+        else replace(t, attributes=(attr("bucket"), attr("tags"), attr("policy")))
+        if t.name == "aws_s3_bucket" and t.kind == "resource"
+        else t
+        for t in BASE.resource_types
+    )
+    actions = {f"{s.prefix}:{a.name}" for s in BASE.catalog.services for a in s.actions}
+    permissions, _ = r.expand_rules(r.load_rules(), types, actions)
+    ingest(rw, Adapter(replace(BASE, resource_types=types, permissions=permissions)))
+    with rw.transaction():
+        rw.upsert_catalog_action("aws", r.SLR_ACTION, access_level="Write")
+        rw.add_permission(
+            "aws",
+            "aws_instance",
+            Operation.CREATE,
+            r.SLR_ACTION,
+            since=BASE.release.version,
+            source="manual",
+            confidence="high",
+            policy_conditions={"iam:AWSServiceName": ["spot.amazonaws.com"]},
+        )
+    rw.close()
+    ro = PermissionStore(connect(db_path, read_only=True))
+    yield ro
+    ro.close()

@@ -10,7 +10,7 @@ from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from iac_deployer_policy import __version__, policy, tools
+from iac_deployer_policy import __version__, coverage, policy, tools
 from iac_deployer_policy.config import DB_ENV_VAR, default_db_path
 from iac_deployer_policy.db import PermissionStore, SchemaVersionError, connect
 
@@ -195,6 +195,69 @@ def create_server(store: PermissionStore) -> FastMCP:
                 region=region,
                 name_prefix=name_prefix,
                 action_wildcards=action_wildcards,
+            )
+        except policy.PolicyInputError as exc:
+            raise ToolError(str(exc)) from None
+
+    @mcp.tool(annotations=read_only)
+    def check_policy_coverage(
+        policy_document: Annotated[
+            dict[str, Any] | list[dict[str, Any]] | str,
+            Field(
+                description="The IAM policy to check: a policy document, a JSON string, or "
+                "a list of documents (e.g. every policy attached to the deployer role)."
+            ),
+        ],
+        resource_types: Annotated[
+            list[str] | None,
+            Field(description="Resource types the deployer manages, e.g. ['aws_s3_bucket']."),
+        ] = None,
+        plan_json: Annotated[
+            dict[str, Any] | str | None,
+            Field(description="Output of `terraform show -json <planfile>`."),
+        ] = None,
+        hcl: Annotated[str | None, Field(description="Terraform configuration (.tf).")] = None,
+        phases: Annotated[
+            list[tools.PhaseName] | None,
+            Field(description="Phases the role must support; default plan, apply, destroy."),
+        ] = None,
+        include_conditional: Annotated[
+            policy.Conditional,
+            Field(description="Which conditional actions count as required (see generate_policy)."),
+        ] = "auto",
+        account: Annotated[str | None, Field(description="12-digit account ID for ARNs.")] = None,
+        region: Annotated[str | None, Field(description="Region for ARNs.")] = None,
+        partition: Annotated[str, Field(description="ARN partition.")] = "aws",
+        name_prefix: Annotated[
+            str | None, Field(description="Resource name prefix the role is meant for.")
+        ] = None,
+        provider: ProviderArg = "aws",
+        version: VersionArg = None,
+    ) -> dict[str, Any]:
+        """Check whether an existing IAM policy lets a Terraform deployer manage the given
+        resources, and what it grants beyond that.
+
+        Reports required grants that are missing, partially covered (some resources),
+        denied by an explicit Deny, or allowed only under a Condition; grants allowed on
+        broader resources than needed (over_scoped); and excess actions the policy allows
+        (wildcards expanded against the AWS action catalog) that nothing requires.
+        summary.sufficient is true when nothing required is missing, partial or denied.
+        """
+        try:
+            return coverage.check_policy_coverage(
+                store,
+                policy_document,
+                resource_types=resource_types or (),
+                plan_json=plan_json,
+                hcl=hcl,
+                provider=provider,
+                version=version,
+                phases=phases or ("plan", "apply", "destroy"),
+                include_conditional=include_conditional,
+                partition=partition,
+                account=account,
+                region=region,
+                name_prefix=name_prefix,
             )
         except policy.PolicyInputError as exc:
             raise ToolError(str(exc)) from None
