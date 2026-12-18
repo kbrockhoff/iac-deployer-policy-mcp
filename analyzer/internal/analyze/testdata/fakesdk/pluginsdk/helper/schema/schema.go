@@ -5,12 +5,12 @@ import "context"
 
 type ResourceData struct{}
 
-func (d *ResourceData) Get(key string) any               { return nil }
-func (d *ResourceData) GetOk(key string) (any, bool)     { return nil, false }
-func (d *ResourceData) HasChange(key string) bool        { return false }
-func (d *ResourceData) HasChanges(keys ...string) bool   { return false }
+func (d *ResourceData) Get(key string) any                { return nil }
+func (d *ResourceData) GetOk(key string) (any, bool)      { return nil, false }
+func (d *ResourceData) HasChange(key string) bool         { return false }
+func (d *ResourceData) HasChanges(keys ...string) bool    { return false }
 func (d *ResourceData) HasChangesExcept(k ...string) bool { return false }
-func (d *ResourceData) Id() string                       { return "" }
+func (d *ResourceData) Id() string                        { return "" }
 
 type ResourceDiff struct{}
 
