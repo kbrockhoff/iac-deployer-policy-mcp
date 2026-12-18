@@ -105,13 +105,14 @@ def _expression(expr: Any) -> Any:
     return expr
 
 
-def _config_expressions(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Address (without instance keys) -> configured arguments, across modules."""
-    out: dict[str, dict[str, Any]] = {}
+def _config_resources(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every resource and data block in the plan's configuration, across modules, with
+    module-qualified addresses (without instance keys)."""
+    out: list[dict[str, Any]] = []
 
     def walk(module: dict[str, Any], prefix: str) -> None:
         for res in module.get("resources") or []:
-            out[prefix + res["address"]] = _expression(res.get("expressions") or {})
+            out.append({**res, "address": prefix + res["address"]})
         for name, call in (module.get("module_calls") or {}).items():
             walk(call.get("module") or {}, f"{prefix}module.{name}.")
 
@@ -119,15 +120,40 @@ def _config_expressions(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _config_expressions(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Address (without instance keys) -> configured arguments, across modules."""
+    return {
+        res["address"]: _expression(res.get("expressions") or {}) for res in _config_resources(plan)
+    }
+
+
+def _prior_state_values(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Address (without instance keys) -> values of resources read before planning
+    (data sources read at plan time), across modules."""
+    out: dict[str, dict[str, Any]] = {}
+
+    def walk(module: dict[str, Any]) -> None:
+        for res in module.get("resources") or []:
+            out.setdefault(_INSTANCE_KEY.sub("", res["address"]), res.get("values") or {})
+        for child in module.get("child_modules") or []:
+            walk(child)
+
+    walk(((plan.get("prior_state") or {}).get("values") or {}).get("root_module") or {})
+    return out
+
+
 _INSTANCE_KEY = re.compile(r"\[[^\]]*\]")
 
 
-def _from_plan(usages: dict, plan: dict[str, Any], provider_suffix: str) -> list[str]:
+def _from_plan(
+    usages: dict, plan: dict[str, Any], provider_suffix: str, type_prefix: str
+) -> list[str]:
     warnings = []
     changes = plan.get("resource_changes")
     if not isinstance(changes, list):
         raise PolicyInputError("plan_json has no resource_changes (use `terraform show -json`)")
     configured = _config_expressions(plan)
+    seen: set[str] = set()
     for rc in changes:
         if not str(rc.get("provider_name", "")).endswith(provider_suffix):
             warnings.append(f"{rc.get('address')}: provider {rc.get('provider_name')} skipped")
@@ -150,6 +176,21 @@ def _from_plan(usages: dict, plan: dict[str, Any], provider_suffix: str) -> list
         usage.addresses.add(address)
         usage.configs.append(config)
         usage.values.append(values)
+        usage.known_config = True
+        seen.add(_INSTANCE_KEY.sub("", address))
+
+    # Data sources read while planning are absent from resource_changes (only those
+    # deferred to apply appear there); take them from the configuration instead.
+    prior = _prior_state_values(plan)
+    for res in _config_resources(plan):
+        if res.get("mode") != "data" or res["address"] in seen:
+            continue
+        if not str(res.get("type", "")).startswith(type_prefix):
+            continue
+        usage = _usage(usages, "data_source", res["type"])
+        usage.addresses.add(res["address"])
+        usage.configs.append(configured.get(res["address"], {}))
+        usage.values.append(prior.get(res["address"], {}))
         usage.known_config = True
     return warnings
 
@@ -402,13 +443,19 @@ def _build(
                 plan_json = json.loads(plan_json)
             except ValueError as exc:
                 raise PolicyInputError(f"plan_json is not JSON: {exc}") from None
-        warnings += _from_plan(usages, plan_json, providers[provider].source.split("/", 1)[1])
+        warnings += _from_plan(
+            usages,
+            plan_json,
+            providers[provider].source.split("/", 1)[1],
+            f"{provider}_",
+        )
     if hcl:
         _from_hcl(usages, hcl)
     if not usages:
         raise PolicyInputError("give resource_types, plan_json or hcl")
 
     scope = Scope(partition, account, region, name_prefix)
+    owned = _aws_owned(provider)
     groups = [[ph] for ph in phase_list] if separate_phases else [phase_list]
     review: dict[str, tuple[set[str], set[str]]] = {}
     unknown_types: list[str] = []
@@ -429,6 +476,8 @@ def _build(
             if not _include(p, usage, include_conditional):
                 continue
             resources, note = _resources(p, usage, scope)
+            if resources != ["*"]:
+                resources = sorted({*resources, *(scope.arn(a) for a in owned(p.action))})
             if note:
                 actions, types = review.setdefault(note, (set(), set()))
                 actions.add(p.action)
@@ -524,6 +573,15 @@ def generate_policy(store: PermissionStore, **options: Any) -> dict[str, Any]:
         "unknown_resource_types": meta["unknown_resource_types"],
         "warnings": sorted(warnings),
     }
+
+
+def _aws_owned(provider: str):
+    """Extra ARN patterns for AWS-owned resources an action may target (rules.yaml)."""
+    if provider != "aws":
+        return lambda action: []
+    from iac_deployer_policy.ingest.aws.rules import load_rules
+
+    return load_rules().aws_owned_arns
 
 
 def _include(p: Permission, usage: ResourceUsage, mode: Conditional) -> bool:

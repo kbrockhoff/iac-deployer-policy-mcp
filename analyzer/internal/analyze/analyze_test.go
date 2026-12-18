@@ -230,6 +230,10 @@ func TestRealProvider(t *testing.T) {
 			"create": {"ec2.RunInstances", "ec2.AssociateIamInstanceProfile[iam_instance_profile]", "ec2.ModifyInstanceMetadataOptions[metadata_options]"},
 			"delete": {"ec2.TerminateInstances"},
 		},
+		// Read goes through a package-local interface (securityGroupRule.findByID).
+		"aws_vpc_security_group_ingress_rule": {
+			"read": {"ec2.DescribeSecurityGroupRules"},
+		},
 		"aws_security_group": {
 			"read":   {"ec2.DescribeSecurityGroups"},
 			"create": {"ec2.CreateSecurityGroup", "ec2.AuthorizeSecurityGroupIngress", "ec2.RevokeSecurityGroupEgress"},

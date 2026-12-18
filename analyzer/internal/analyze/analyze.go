@@ -65,19 +65,35 @@ type Analyzer struct {
 	funcVars map[*types.Var]*types.Func
 	// servicePackage methods by package path and method name.
 	spMethods map[string]map[string]*types.Func
+	// Named non-interface types defined in each provider package, for resolving
+	// interface method calls to implementations in the interface's own package.
+	namedTypes map[string][]*types.Named
+	implCache  map[*types.Func][]*types.Func
 }
 
 // New indexes every function declaration in pkgs. root is the provider checkout, used
 // to make file names in call sites relative.
 func New(root string, pkgs []*packages.Package) *Analyzer {
 	a := &Analyzer{
-		root:      root,
-		funcs:     map[*types.Func]*funcDecl{},
-		funcVars:  map[*types.Var]*types.Func{},
-		spMethods: map[string]map[string]*types.Func{},
+		root:       root,
+		funcs:      map[*types.Func]*funcDecl{},
+		funcVars:   map[*types.Var]*types.Func{},
+		spMethods:  map[string]map[string]*types.Func{},
+		namedTypes: map[string][]*types.Named{},
+		implCache:  map[*types.Func][]*types.Func{},
 	}
 	for _, p := range pkgs {
 		a.fset = p.Fset
+		scope := p.Types.Scope()
+		for _, name := range scope.Names() {
+			tn, ok := scope.Lookup(name).(*types.TypeName)
+			if !ok || tn.IsAlias() {
+				continue
+			}
+			if named, ok := tn.Type().(*types.Named); ok && !types.IsInterface(named) {
+				a.namedTypes[p.PkgPath] = append(a.namedTypes[p.PkgPath], named)
+			}
+		}
 		for _, file := range p.Syntax {
 			for _, d := range file.Decls {
 				if gd, ok := d.(*ast.GenDecl); ok && gd.Tok == token.VAR {
@@ -485,6 +501,9 @@ func (w *walk) walkNode(n ast.Node, pkg *packages.Package, cond string, chain []
 				w.col.add(svc, op, cond, site, w.confidence)
 				return true
 			}
+			for _, impl := range w.a.implementations(f) {
+				w.visitFunc(impl, cond, chain)
+			}
 			w.visitFunc(f, cond, chain)
 		}
 		return true
@@ -599,6 +618,37 @@ func (a *Analyzer) taggingEntries(reg registration) map[string][]taggingEntry {
 		out["update"] = append(out["update"], taggingEntry{f, "tags"})
 	}
 	return out
+}
+
+// implementations resolves a call to an interface method declared in a provider package
+// to the concrete methods of types in that same package that implement the interface.
+// Restricting to the interface's package resolves local strategy interfaces (e.g. the
+// ingress/egress security group rule types) without fanning out across provider-wide
+// interfaces implemented by every service.
+func (a *Analyzer) implementations(f *types.Func) []*types.Func {
+	if impls, ok := a.implCache[f]; ok {
+		return impls
+	}
+	var impls []*types.Func
+	recv := f.Type().(*types.Signature).Recv()
+	if recv != nil && f.Pkg() != nil {
+		if iface, ok := recv.Type().Underlying().(*types.Interface); ok {
+			for _, named := range a.namedTypes[f.Pkg().Path()] {
+				for _, t := range []types.Type{named, types.NewPointer(named)} {
+					if !types.Implements(t, iface) {
+						continue
+					}
+					obj, _, _ := types.LookupFieldOrMethod(t, true, f.Pkg(), f.Name())
+					if m, ok := obj.(*types.Func); ok && a.funcs[m.Origin()] != nil {
+						impls = append(impls, m.Origin())
+					}
+					break
+				}
+			}
+		}
+	}
+	a.implCache[f] = impls
+	return impls
 }
 
 // -- SDK calls and guards ---------------------------------------------------------------

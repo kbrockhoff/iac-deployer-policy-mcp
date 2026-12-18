@@ -34,8 +34,22 @@ func (r *thingFrameworkResource) Create(ctx context.Context) {
 	}
 }
 
+// finder is a package-local strategy interface, as in the provider's security group
+// rule resources; calls through it must reach the implementation.
+type finder interface {
+	find(ctx context.Context, conn *fake.Client) error
+}
+
+type thingFinder struct{}
+
+func (thingFinder) find(ctx context.Context, conn *fake.Client) error {
+	_, err := conn.GetThing(ctx, &fake.ThingInput{})
+	return err
+}
+
 func (r *thingFrameworkResource) Read(ctx context.Context) {
-	_, _ = r.meta.FakeClient(ctx).GetThing(ctx, &fake.ThingInput{})
+	var f finder = thingFinder{}
+	_ = f.find(ctx, r.meta.FakeClient(ctx))
 }
 
 func (r *thingFrameworkResource) Delete(ctx context.Context) {

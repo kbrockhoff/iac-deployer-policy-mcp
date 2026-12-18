@@ -44,6 +44,11 @@ class Rules:
     resource_rules: tuple[Rule, ...]
     passed_to_service: tuple[tuple[str, str], ...]
     service_linked_roles: tuple[tuple[str, tuple[str, ...]], ...]
+    aws_owned_resources: tuple[tuple[tuple[str, ...], str], ...] = ()
+    """(actions, ARN pattern) for AWS-owned resources, granted by generate_policy."""
+
+    def aws_owned_arns(self, action: str) -> list[str]:
+        return [arn for actions, arn in self.aws_owned_resources if action in actions]
 
 
 def _list(value: Any, field: str, rule_id: str) -> tuple:
@@ -110,11 +115,19 @@ def load_rules(path: Path | None = None) -> Rules:
         if not name:
             raise RulesError(f"service_linked_roles entry without service_name: {entry!r}")
         slrs.append((name, _list(entry.get("resources"), "resources", name)))
+    owned = []
+    for entry in data.get("aws_owned_resources") or []:
+        entry_id = entry.get("id", "aws_owned_resources")
+        arn = entry.get("arn")
+        if not arn:
+            raise RulesError(f"{entry_id}: arn is required")
+        owned.append((_list(entry.get("actions"), "actions", entry_id), arn))
     return Rules(
         attribute_rules=attribute_rules,
         resource_rules=resource_rules,
         passed_to_service=tuple((data.get("passed_to_service") or {}).items()),
         service_linked_roles=tuple(slrs),
+        aws_owned_resources=tuple(owned),
     )
 
 

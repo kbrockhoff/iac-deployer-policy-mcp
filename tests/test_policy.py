@@ -371,3 +371,46 @@ def test_role_policy_quota_warning(store, monkeypatch):
     result = pol.generate_policy(store, resource_types=["aws_s3_bucket", "aws_instance"])
     assert len(result["policies"]) > 2
     assert any("managed policies per role" in w for w in result["warnings"])
+
+
+def test_plan_includes_data_sources_read_at_plan_time(store):
+    """terraform show -json omits data sources read during planning from
+    resource_changes; they must still be covered (found by the live benchmark)."""
+    doc = plan({"address": "aws_iam_role.r"})
+    doc["configuration"]["root_module"]["resources"].append(
+        {
+            "address": "data.aws_s3_bucket.b",
+            "mode": "data",
+            "type": "aws_s3_bucket",
+            "expressions": {"bucket": {"constant_value": "x"}},
+        }
+    )
+    doc["configuration"]["root_module"]["module_calls"] = {
+        "net": {
+            "module": {
+                "resources": [
+                    {"address": "data.aws_s3_bucket.m", "mode": "data", "type": "aws_s3_bucket"},
+                    {"address": "data.random_id.x", "mode": "data", "type": "random_id"},
+                ]
+            }
+        }
+    }
+    doc["prior_state"] = {
+        "values": {
+            "root_module": {
+                "resources": [
+                    {
+                        "address": "data.aws_s3_bucket.b",
+                        "mode": "data",
+                        "type": "aws_s3_bucket",
+                        "values": {"bucket": "x"},
+                    }
+                ]
+            }
+        }
+    }
+    result = pol.generate_policy(store, plan_json=doc)
+    [data] = [t for t in result["resource_types"] if t["resource_type"] == "data.aws_s3_bucket"]
+    assert data["addresses"] == ["data.aws_s3_bucket.b", "module.net.data.aws_s3_bucket.m"]
+    assert "s3:ListBucket" in actions(result)
+    assert result["unknown_resource_types"] == []

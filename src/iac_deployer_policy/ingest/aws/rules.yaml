@@ -137,3 +137,13 @@ service_linked_roles:
     resources: [aws_dax_cluster]
   - service_name: globalaccelerator.amazonaws.com
     resources: [aws_globalaccelerator_accelerator]
+
+# AWS-owned resources (no account ID in the ARN) that deployers commonly read.
+# generate_policy grants these patterns in addition to the account-scoped catalog
+# patterns, which cannot match them.
+aws_owned_resources:
+  - id: ssm-public-parameters
+    description: >-
+      Public SSM parameters, e.g. /aws/service/ami-amazon-linux-latest/... for AMI IDs.
+    actions: ['ssm:GetParameter', 'ssm:GetParameters', 'ssm:GetParametersByPath']
+    arn: 'arn:${Partition}:ssm:${Region}::parameter/aws/service/*'

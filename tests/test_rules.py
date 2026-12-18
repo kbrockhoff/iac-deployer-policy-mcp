@@ -313,3 +313,11 @@ def test_rules_against_real_schema():
     assert warnings == ()
     for name in ("aws_ebs_volume", "aws_db_instance", "aws_lambda_function"):
         assert specs_for(specs, name), name
+
+
+def test_aws_owned_resources():
+    rules = r.load_rules()
+    assert rules.aws_owned_arns("ssm:GetParameter") == [
+        "arn:${Partition}:ssm:${Region}::parameter/aws/service/*"
+    ]
+    assert rules.aws_owned_arns("ssm:PutParameter") == []
