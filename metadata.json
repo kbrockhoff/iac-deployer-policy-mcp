@@ -1,0 +1,62 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01MA4S7X25KGSC52XE4QDJ3PRX",
+  "strategy": "manual-commit",
+  "branch": "feat/mvp-aws",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "fixtures/terraform/cloudwatch/main.tf",
+    "fixtures/terraform/cloudwatch/update.tfvars",
+    "fixtures/terraform/dynamodb/main.tf",
+    "fixtures/terraform/dynamodb/update.tfvars",
+    "fixtures/terraform/ecs/main.tf",
+    "fixtures/terraform/ecs/update.tfvars",
+    "fixtures/terraform/kms/main.tf",
+    "fixtures/terraform/kms/update.tfvars",
+    "fixtures/terraform/lambda_function/main.tf",
+    "fixtures/terraform/lambda_function/update.tfvars",
+    "fixtures/terraform/rds/main.tf",
+    "fixtures/terraform/sns_sqs/main.tf",
+    "fixtures/terraform/sns_sqs/update.tfvars",
+    "fixtures/terraform/vpc_ec2/main.tf",
+    "fixtures/terraform/vpc_ec2/update.tfvars",
+    "pyproject.toml",
+    "src/iac_deployer_policy/benchmark.py",
+    "src/iac_deployer_policy/capture.py",
+    "src/iac_deployer_policy/ingest/cli.py",
+    "tests/test_benchmark.py",
+    "uv.lock"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 2,
+    "cache_creation_tokens": 617635,
+    "cache_read_tokens": 23820,
+    "output_tokens": 964,
+    "api_call_count": 1
+  },
+  "redaction": {
+    "replacements": 95,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 99,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
