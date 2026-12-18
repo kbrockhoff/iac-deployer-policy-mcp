@@ -1,0 +1,57 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01MA5BFH2E2V7XQYGZEZX2FK67",
+  "strategy": "manual-commit",
+  "branch": "feat/mvp-aws",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "analyzer/internal/analyze/analyze.go",
+    "analyzer/internal/analyze/analyze_test.go",
+    "analyzer/internal/analyze/testdata/provider/internal/service/thing/service_package_gen.go",
+    "analyzer/internal/analyze/testdata/provider/internal/service/thing/thing_fw.go",
+    "analyzer/internal/analyze/testdata/provider/internal/service/thing/thing_polarity.go",
+    "src/iac_deployer_policy/arnmatch.py",
+    "src/iac_deployer_policy/benchmark.py",
+    "src/iac_deployer_policy/capture.py",
+    "src/iac_deployer_policy/coverage.py",
+    "src/iac_deployer_policy/db/store.py",
+    "src/iac_deployer_policy/fetch.py",
+    "src/iac_deployer_policy/ingest/aws/source_analysis.py",
+    "src/iac_deployer_policy/ingest/runner.py",
+    "src/iac_deployer_policy/ingest/terraform_schema.py",
+    "src/iac_deployer_policy/policy.py",
+    "tests/test_coverage.py",
+    "tests/test_policy.py",
+    "tests/test_review_fixes.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 74,
+    "cache_creation_tokens": 67002,
+    "cache_read_tokens": 34113220,
+    "output_tokens": 50379,
+    "api_call_count": 37
+  },
+  "redaction": {
+    "replacements": 158,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 162,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

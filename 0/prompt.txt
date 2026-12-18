@@ -1,0 +1,15 @@
+<task-notification>
+<task-id>bfw6q8x2u</task-id>
+<tool-use-id>toolu_017zwsF6TYyEYje9EiW74Wpf</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-kbrockhoff-git-kbrockhoff-iac-deployer-policy-mcp-mvp-aws/b6c9d7f5-f319-4317-b48e-a0ed64f5e8ed/tasks/bfw6q8x2u.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI on the pushed commit" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+when does ingest-aws.yml run
+
+---
+
+analyze PR comments, fix or resolve
