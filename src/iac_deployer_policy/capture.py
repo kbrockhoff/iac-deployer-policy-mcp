@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from iac_deployer_policy.db import Operation, PermissionStore, Version
+from iac_deployer_policy.db import Operation, PermissionStore, Version, type_label
 
 SOURCE = "empirical"
 _ENTRY_START = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
@@ -30,7 +30,15 @@ _FIELD = re.compile(r'([A-Za-z_][\w.]*)=("(?:[^"\\]|\\.)*"|\S*)')
 _PROVIDER_VERSION = re.compile(r"terraform-provider-aws_v(\d+\.\d+\.\d+)")
 
 # Plugin RPCs that only read; ApplyResourceChange is attributed per step.
-_READ_RPCS = {"ReadResource", "ReadDataSource", "PlanResourceChange", "ImportResourceState"}
+_READ_RPCS = {
+    "ReadResource",
+    "ReadDataSource",
+    "PlanResourceChange",
+    "ImportResourceState",
+    "OpenEphemeralResource",
+    "RenewEphemeralResource",
+    "CloseEphemeralResource",
+}
 
 
 class CaptureError(RuntimeError):
@@ -42,7 +50,7 @@ class LoggedCall:
     """One SDK request found in a Terraform debug log."""
 
     rpc: str
-    kind: str  # "resource" or "data_source"
+    kind: str  # "resource", "data_source" or "ephemeral"
     resource_type: str
     package: str
     api_operation: str
@@ -121,6 +129,8 @@ def parse_log(text: str) -> tuple[list[LoggedCall], str | None]:
             kind, rtype = "resource", fields["tf_resource_type"]
         elif fields.get("tf_data_source_type"):
             kind, rtype = "data_source", fields["tf_data_source_type"]
+        elif fields.get("tf_ephemeral_resource_type"):
+            kind, rtype = "ephemeral", fields["tf_ephemeral_resource_type"]
         else:
             continue  # provider configuration (e.g. sts GetCallerIdentity)
         if not service or not operation:
@@ -267,7 +277,7 @@ def record(
                     kind=o.kind,
                 )
             except LookupError:
-                skipped.add(("data." if o.kind == "data_source" else "") + o.resource_type)
+                skipped.add(type_label(o.kind, o.resource_type))
                 continue
             written += 1
     return written, sorted(skipped)
@@ -280,7 +290,7 @@ def report_dict(reports: list[TypeReport]) -> dict[str, Any]:
     return {
         "resource_types": [
             {
-                "resource_type": ("data." if r.kind == "data_source" else "") + r.resource_type,
+                "resource_type": type_label(r.kind, r.resource_type),
                 "unknown_type": r.unknown_type,
                 "confirmed": calls(r.confirmed),
                 "missing_from_analysis": calls(r.missing_from_analysis),

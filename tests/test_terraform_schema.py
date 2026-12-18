@@ -28,6 +28,7 @@ def test_parse_schema_types(document):
         ("resource", "aws_iam_role"),
         ("resource", "aws_s3_bucket"),
         ("data_source", "aws_s3_bucket"),
+        ("ephemeral", "aws_bedrockruntime_apply_guardrail"),
     ]
 
 
@@ -212,7 +213,11 @@ def test_aws_ingest_loads_every_type(empty_store, aws_adapter, document):
     result = ingest(empty_store, aws_adapter)
     provider = document["provider_schemas"][SOURCE]
     expected = sorted(
-        [*provider["resource_schemas"], *(f"data.{n}" for n in provider["data_source_schemas"])]
+        [
+            *provider["resource_schemas"],
+            *(f"data.{n}" for n in provider["data_source_schemas"]),
+            *(f"ephemeral.{n}" for n in provider["ephemeral_resource_schemas"]),
+        ]
     )
     assert result.resource_types_added == expected
     [aws] = empty_store.list_providers()

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from iac_deployer_policy.capture import CaptureError, Runner, _entries, _fields, service_package
-from iac_deployer_policy.db import PermissionStore
+from iac_deployer_policy.db import PermissionStore, type_label
 from iac_deployer_policy.policy import generate_policy
 
 ROLE_PATH = "/deppolicy-bench/"
@@ -77,9 +77,14 @@ def parse_log_denials(text: str, step: str) -> list[Denial]:
         if not (_DENIAL_CODES.search(body) or (status == "403" and body in ("", '""'))):
             continue
         service, _, operation = fields.get("rpc.method", "").rpartition("/")
-        resource = fields.get("tf_resource_type") or (
-            "data." + fields["tf_data_source_type"] if fields.get("tf_data_source_type") else ""
-        )
+        if fields.get("tf_resource_type"):
+            resource = fields["tf_resource_type"]
+        elif fields.get("tf_data_source_type"):
+            resource = type_label("data_source", fields["tf_data_source_type"])
+        elif fields.get("tf_ephemeral_resource_type"):
+            resource = type_label("ephemeral", fields["tf_ephemeral_resource_type"])
+        else:
+            resource = ""
         action = _ACTION_IN_MESSAGE.search(body)
         denials.append(
             Denial(

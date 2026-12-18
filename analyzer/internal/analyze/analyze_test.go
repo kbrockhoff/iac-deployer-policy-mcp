@@ -82,6 +82,7 @@ func TestRegistrations(t *testing.T) {
 	want := []string{
 		"data_source:aws_local:sdkv2",
 		"data_source:aws_thing:sdkv2",
+		"ephemeral:aws_thing_secret:framework",
 		"resource:aws_thing:sdkv2",
 		"resource:aws_thing_fw:framework",
 		"resource:aws_thing_inline:sdkv2",
@@ -175,6 +176,15 @@ func TestFrameworkResource(t *testing.T) {
 	assertCalls(t, rt, "delete", "fake.DeleteThing")
 	if _, ok := rt.Operations["update"]; ok {
 		t.Error("no Update method, so no update calls expected")
+	}
+}
+
+func TestEphemeralResource(t *testing.T) {
+	rt := find(t, fixture(t), "ephemeral", "aws_thing_secret")
+	// Open and Close are both reads: Terraform opens ephemeral resources in every phase.
+	assertCalls(t, rt, "read", "fake.DeleteThingPolicy", "fake.GetThing")
+	if len(rt.Operations) != 1 || len(rt.Unanalysed) != 0 {
+		t.Errorf("unexpected operations/gaps: %v %v", rt.Operations, rt.Unanalysed)
 	}
 }
 

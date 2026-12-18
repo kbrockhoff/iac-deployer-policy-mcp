@@ -11,6 +11,8 @@ from iac_deployer_policy.db.models import (
     SdkCall,
     SdkCallResolution,
     Version,
+    parse_type_label,
+    type_label,
 )
 from iac_deployer_policy.db.store import PermissionStore
 
@@ -28,4 +30,6 @@ __all__ = [
     "Version",
     "connect",
     "init_db",
+    "parse_type_label",
+    "type_label",
 ]

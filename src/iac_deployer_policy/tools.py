@@ -11,11 +11,11 @@ from iac_deployer_policy.db import (
     Phase,
     Version,
 )
-from iac_deployer_policy.db.models import CONFIDENCE_RANK
+from iac_deployer_policy.db.models import CONFIDENCE_RANK, KINDS, parse_type_label
 from iac_deployer_policy.db.store import NotFoundError
 
 PhaseName = Literal["plan", "apply", "destroy", "read", "create", "update", "delete"]
-Kind = Literal["resource", "data_source"]
+Kind = Literal["resource", "data_source", "ephemeral"]
 
 
 class ToolInputError(ValueError):
@@ -35,10 +35,11 @@ def _phase(phase: str) -> Phase | Operation:
 
 def _resource(resource_type: str, kind: str) -> tuple[str, str]:
     """Accept 'data.aws_x' as the data source aws_x."""
-    if resource_type.startswith("data."):
-        return resource_type.removeprefix("data."), "data_source"
-    if kind not in ("resource", "data_source"):
-        raise ToolInputError(f"unknown kind {kind!r}: use resource or data_source")
+    parsed_kind, name = parse_type_label(resource_type)
+    if parsed_kind != "resource":
+        return name, parsed_kind
+    if kind not in KINDS:
+        raise ToolInputError(f"unknown kind {kind!r}: use one of {', '.join(KINDS)}")
     return resource_type, kind
 
 
@@ -61,7 +62,9 @@ def _not_found(store: PermissionStore, provider: str, name: str, kind: str, vers
     names = [n for (k, n) in store.open_resource_types(provider) if k == kind]
     close = difflib.get_close_matches(name, names, n=5, cutoff=0.6)
     hint = f"; did you mean {', '.join(close)}?" if close else ""
-    label = "data source" if kind == "data_source" else "resource type"
+    label = {"data_source": "data source", "ephemeral": "ephemeral resource"}.get(
+        kind, "resource type"
+    )
     return ToolInputError(f"unknown {label} {name!r} in {provider} {version}{hint}")
 
 

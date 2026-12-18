@@ -51,7 +51,8 @@ def create_server(store: PermissionStore) -> FastMCP:
         str,
         Field(
             description="Terraform resource type, e.g. 'aws_s3_bucket'. Prefix with 'data.' "
-            "for a data source, e.g. 'data.aws_iam_policy_document'."
+            "for a data source (e.g. 'data.aws_iam_policy_document') or 'ephemeral.' for an "
+            "ephemeral resource (e.g. 'ephemeral.aws_secretsmanager_secret_version')."
         ),
     ]
     ProviderArg = Annotated[str, Field(description="Provider short name from list_providers.")]
@@ -166,7 +167,10 @@ def create_server(store: PermissionStore) -> FastMCP:
     def generate_policy(
         resource_types: Annotated[
             list[str] | None,
-            Field(description="Resource types to cover, e.g. ['aws_s3_bucket', 'data.aws_vpc']."),
+            Field(
+                description="Resource types to cover, e.g. ['aws_s3_bucket', 'data.aws_vpc', "
+                "'ephemeral.aws_kms_secrets']."
+            ),
         ] = None,
         plan_json: Annotated[
             dict[str, Any] | str | None,

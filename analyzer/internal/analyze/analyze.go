@@ -166,6 +166,7 @@ var registrationMethods = map[string][2]string{
 	"SDKDataSources":       {"data_source", "sdkv2"},
 	"FrameworkResources":   {"resource", "framework"},
 	"FrameworkDataSources": {"data_source", "framework"},
+	"EphemeralResources":   {"ephemeral", "framework"},
 }
 
 func (a *Analyzer) registrations() ([]registration, []string) {
@@ -269,6 +270,12 @@ var frameworkCRUDMethods = map[string]string{
 	"ModifyPlan": "read",
 }
 
+// Ephemeral resources are opened (and renewed and closed) in every phase that
+// references them, so their calls count as reads.
+var ephemeralMethods = map[string]string{
+	"Open": "read", "Renew": "read", "Close": "read",
+}
+
 func (a *Analyzer) entries(reg registration) []entry {
 	if reg.framework == "sdkv2" {
 		return a.sdkv2Entries(reg.factory, 0)
@@ -348,7 +355,11 @@ func (a *Analyzer) frameworkEntries(reg registration) []entry {
 	})
 	for _, named := range candidates {
 		var found []entry
-		for method, op := range frameworkCRUDMethods {
+		methods := frameworkCRUDMethods
+		if reg.kind == "ephemeral" {
+			methods = ephemeralMethods
+		}
+		for method, op := range methods {
 			if reg.kind == "data_source" && method != "Read" {
 				continue
 			}
@@ -551,7 +562,7 @@ func (a *Analyzer) analyzeResource(reg registration) ResourceType {
 	for _, e := range a.entries(reg) {
 		byOp[e.op] = append(byOp[e.op], e)
 	}
-	required := []string{"read"}
+	required := []string{"read"} // data sources and ephemeral resources (Open)
 	if reg.kind == "resource" {
 		required = []string{"create", "read", "delete"}
 	}

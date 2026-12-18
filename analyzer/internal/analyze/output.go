@@ -18,7 +18,7 @@ type Result struct {
 
 // ResourceType is one registered resource or data source.
 type ResourceType struct {
-	Kind      string `json:"kind"` // "resource" or "data_source"
+	Kind      string `json:"kind"` // "resource", "data_source" or "ephemeral"
 	Name      string `json:"name"` // e.g. "aws_s3_bucket"
 	Service   string `json:"service"`
 	Framework string `json:"framework"` // "sdkv2" or "framework"

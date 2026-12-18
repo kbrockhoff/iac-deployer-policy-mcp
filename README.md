@@ -50,6 +50,11 @@ or in a JSON client configuration:
 | `check_policy_coverage` | Missing, denied, over-scoped and excess permissions in an existing policy |
 | `diff_provider_versions` | Permission changes between two provider releases |
 
+Resource types use Terraform's naming: `aws_s3_bucket`, `data.aws_vpc` for data sources and
+`ephemeral.aws_secretsmanager_secret_version` for ephemeral resources (needed in every
+phase that opens them). `terraform show -json` plans omit ephemeral resources, so pass
+the configuration as `hcl` too when generating a policy from a plan.
+
 ## Building the database yourself
 
 `deppolicy-ingest run aws` builds the database from public sources (the AWS Service

@@ -8,7 +8,14 @@ with the current action catalog, so the diff reflects provider changes only.
 from collections.abc import Iterable
 from typing import Any
 
-from iac_deployer_policy.db import Operation, Permission, PermissionStore, Version
+from iac_deployer_policy.db import (
+    Operation,
+    Permission,
+    PermissionStore,
+    Version,
+    parse_type_label,
+    type_label,
+)
 
 
 def _changed_types(
@@ -82,10 +89,7 @@ def diff_versions(
     `resource_types` limits the diff (use 'data.' for data sources); by default every
     type whose SDK calls, permissions or presence changed between the versions."""
     if resource_types is not None:
-        candidates = {
-            ("data_source", t.removeprefix("data.")) if t.startswith("data.") else ("resource", t)
-            for t in resource_types
-        }
+        candidates = {parse_type_label(t) for t in resource_types}
     elif old == new:
         candidates = set()
     else:
@@ -94,7 +98,7 @@ def diff_versions(
 
     added_types, removed_types, changes = [], [], []
     for kind, name in sorted(candidates):
-        label = f"data.{name}" if kind == "data_source" else name
+        label = type_label(kind, name)
         before = _permissions(store, provider, kind, name, old)
         after = _permissions(store, provider, kind, name, new)
         if before is None and after is None:

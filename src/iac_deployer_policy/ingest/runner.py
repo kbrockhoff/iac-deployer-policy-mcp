@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 
-from iac_deployer_policy.db import PermissionStore, Version
+from iac_deployer_policy.db import PermissionStore, Version, type_label
 from iac_deployer_policy.diff import diff_versions
 from iac_deployer_policy.ingest.base import (
     Catalog,
@@ -143,9 +143,8 @@ def ingest_catalog(store: PermissionStore, adapter: ProviderAdapter) -> CatalogR
 
 def _label(key: tuple) -> str:
     kind, resource_type, operation, action, condition = key
-    prefix = "data." if kind == "data_source" else ""
     suffix = f" [if {condition}]" if condition else ""
-    return f"{prefix}{resource_type} {operation} {action}{suffix}"
+    return f"{type_label(kind, resource_type)} {operation} {action}{suffix}"
 
 
 def _call_label(key: tuple) -> str:
@@ -154,7 +153,7 @@ def _call_label(key: tuple) -> str:
 
 
 def _type_label(kind: str, name: str) -> str:
-    return f"data.{name}" if kind == "data_source" else name
+    return type_label(kind, name)
 
 
 def _check(snapshot: Snapshot) -> None:

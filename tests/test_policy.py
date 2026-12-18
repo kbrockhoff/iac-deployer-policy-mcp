@@ -264,9 +264,11 @@ def test_plan_json_as_string_and_other_providers(store):
         }
     )
     result = pol.generate_policy(store, plan_json=json.dumps(doc))
-    assert result["warnings"] == [
+    assert (
         "random_id.x: provider registry.terraform.io/hashicorp/random skipped"
-    ]
+        in (result["warnings"])
+    )
+    assert any("omits ephemeral resources" in w for w in result["warnings"])
     assert "iam:GetRole" in actions(result)
 
 

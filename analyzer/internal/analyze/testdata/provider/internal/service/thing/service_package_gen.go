@@ -31,6 +31,12 @@ func (p *servicePackage) SDKDataSources(ctx context.Context) []*inttypes.Service
 	}
 }
 
+func (p *servicePackage) EphemeralResources(ctx context.Context) []*inttypes.ServicePackageFrameworkResource {
+	return []*inttypes.ServicePackageFrameworkResource{
+		{Factory: newThingSecretEphemeral, TypeName: "aws_thing_secret"},
+	}
+}
+
 func (p *servicePackage) FrameworkResources(ctx context.Context) []*inttypes.ServicePackageFrameworkResource {
 	return []*inttypes.ServicePackageFrameworkResource{
 		{Factory: newThingFrameworkResource, TypeName: "aws_thing_fw"},

@@ -16,7 +16,15 @@ from typing import Any, Literal
 
 import hcl2
 
-from iac_deployer_policy.db import LIFECYCLE_OPERATIONS, Operation, Permission, Phase, Version
+from iac_deployer_policy.db import (
+    LIFECYCLE_OPERATIONS,
+    Operation,
+    Permission,
+    Phase,
+    Version,
+    parse_type_label,
+    type_label,
+)
 from iac_deployer_policy.db.store import NotFoundError, PermissionStore
 
 MANAGED_POLICY_MAX_CHARS = 6144
@@ -68,10 +76,7 @@ def _usage(usages: dict, kind: str, name: str) -> ResourceUsage:
 
 def _from_types(usages: dict, resource_types: Iterable[str]) -> None:
     for rt in resource_types:
-        if rt.startswith("data."):
-            _usage(usages, "data_source", rt.removeprefix("data."))
-        else:
-            _usage(usages, "resource", rt)
+        _usage(usages, *parse_type_label(rt))
 
 
 def _unknown_paths(value: Any, unknown: Any) -> Any:
@@ -214,14 +219,14 @@ def _from_hcl(usages: dict, text: str) -> None:
         parsed = hcl2.loads(text)
     except Exception as exc:  # the parser raises several unrelated exception types
         raise PolicyInputError(f"cannot parse HCL: {exc}") from None
-    for block, kind in (("resource", "resource"), ("data", "data_source")):
+    blocks = (("resource", "resource"), ("data", "data_source"), ("ephemeral", "ephemeral"))
+    for block, kind in blocks:
         for entry in parsed.get(block) or []:
             for raw_type, instances in entry.items():
                 rtype = _hcl_value(raw_type)
                 usage = _usage(usages, kind, rtype)
                 for raw_name, body in instances.items():
-                    prefix = "data." if kind == "data_source" else ""
-                    usage.addresses.add(f"{prefix}{rtype}.{_hcl_value(raw_name)}")
+                    usage.addresses.add(f"{type_label(kind, rtype)}.{_hcl_value(raw_name)}")
                     config = _hcl_value(body)
                     usage.configs.append(config)
                     usage.values.append(config)
@@ -449,6 +454,11 @@ def _build(
             providers[provider].source.split("/", 1)[1],
             f"{provider}_",
         )
+        if not hcl:
+            warnings.append(
+                "terraform show -json omits ephemeral resources; pass hcl, or resource_types "
+                "like 'ephemeral.aws_secretsmanager_secret_version', to include them"
+            )
     if hcl:
         _from_hcl(usages, hcl)
     if not usages:
@@ -463,7 +473,7 @@ def _build(
     plans = {tuple(g): _Plan() for g in groups}
 
     for (kind, name), usage in sorted(usages.items()):
-        label = f"data.{name}" if kind == "data_source" else name
+        label = type_label(kind, name)
         try:
             perms = store.get_permissions(
                 provider, name, list(Operation), version=resolved, kind=kind

@@ -139,7 +139,12 @@ def parse_schema(document: dict[str, Any], source: str) -> tuple[ResourceTypeSpe
     except KeyError:
         raise ProviderSchemaError(f"schema has no provider {source!r}") from None
     specs = []
-    for key, kind in (("resource_schemas", "resource"), ("data_source_schemas", "data_source")):
+    kinds = (
+        ("resource_schemas", "resource"),
+        ("data_source_schemas", "data_source"),
+        ("ephemeral_resource_schemas", "ephemeral"),
+    )
+    for key, kind in kinds:
         for name, schema in sorted(provider.get(key, {}).items()):
             attributes = tuple(sorted(_flatten(schema.get("block", {})), key=lambda a: a.path))
             specs.append(ResourceTypeSpec(name, kind, attributes))

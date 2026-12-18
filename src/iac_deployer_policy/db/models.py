@@ -137,3 +137,22 @@ def best_confidence(*values: str) -> str:
 
 def worst_confidence(*values: str) -> str:
     return min(values, key=lambda v: CONFIDENCE_RANK[v])
+
+
+KINDS = ("resource", "data_source", "ephemeral")
+"""Kinds of Terraform resource types."""
+
+_KIND_PREFIXES = {"data_source": "data.", "ephemeral": "ephemeral."}
+
+
+def type_label(kind: str, name: str) -> str:
+    """Terraform-style label: 'aws_s3_bucket', 'data.aws_vpc', 'ephemeral.aws_kms_secrets'."""
+    return _KIND_PREFIXES.get(kind, "") + name
+
+
+def parse_type_label(label: str) -> tuple[str, str]:
+    """(kind, name) from a label made by type_label."""
+    for kind, prefix in _KIND_PREFIXES.items():
+        if label.startswith(prefix):
+            return kind, label.removeprefix(prefix)
+    return "resource", label
