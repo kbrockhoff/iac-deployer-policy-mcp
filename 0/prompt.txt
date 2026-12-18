@@ -1,0 +1,9 @@
+add bd tasks to create github actions ci workflow covering both python and go, another task for release-please workflow using RELEASE_PLEASE_TOKEN secret and deploying to both GitHub artifacts and pypi.org
+
+---
+
+work on .22
+
+---
+
+commit and push
