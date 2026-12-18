@@ -17,6 +17,7 @@ RULES_VERSION = 1
 SOURCE = "rule"
 CONFIDENCE = "medium"
 SLR_ACTION = "iam:CreateServiceLinkedRole"
+VIA_SERVICE = "kms:ViaService"
 
 
 class RulesError(ValueError):
@@ -30,6 +31,8 @@ class Rule:
     actions: tuple[str, ...]
     scope_to_argument: bool = False
     passed_to_service: bool | str = False
+    via_service: bool = False
+    """Add kms:ViaService for the resource type's service (kms_via_service map)."""
     # attribute rules
     leaf_pattern: re.Pattern | None = None
     exclude_resources: tuple[str, ...] = ()
@@ -45,6 +48,8 @@ class Rules:
     passed_to_service: tuple[tuple[str, str], ...]
     service_linked_roles: tuple[tuple[str, tuple[str, ...]], ...]
     aws_owned_resources: tuple[tuple[tuple[str, ...], str], ...] = ()
+    kms_via_service: tuple[tuple[str, str], ...] = ()
+    """(resource type glob, service) for kms:ViaService conditions."""
     """(actions, ARN pattern) for AWS-owned resources, granted by generate_policy."""
 
     def aws_owned_arns(self, action: str) -> list[str]:
@@ -78,6 +83,7 @@ def _rule(raw: dict[str, Any], kind: str) -> Rule:
         "actions": actions,
         "scope_to_argument": bool(raw.get("scope_to_argument", False)),
         "passed_to_service": raw.get("passed_to_service", False),
+        "via_service": bool(raw.get("via_service", False)),
     }
     if kind == "attribute_rules":
         pattern = raw.get("leaf_pattern")
@@ -128,6 +134,7 @@ def load_rules(path: Path | None = None) -> Rules:
         passed_to_service=tuple((data.get("passed_to_service") or {}).items()),
         service_linked_roles=tuple(slrs),
         aws_owned_resources=tuple(owned),
+        kms_via_service=tuple((data.get("kms_via_service") or {}).items()),
     )
 
 
@@ -179,6 +186,9 @@ def expand_rules(
         principal = _principal(rules, rule, rt)
         if principal:
             conditions["iam:PassedToService"] = {principal}
+        service = _via_service(rules, rule, rt)
+        if service:
+            conditions[VIA_SERVICE] = {f"{service}.${{Region}}.amazonaws.com"}
         scoped = path if rule.scope_to_argument else None
         for op in rule.operations:
             for action in actions:
@@ -256,6 +266,15 @@ def expand_rules(
     ]
 
     return tuple(specs), tuple(warnings)
+
+
+def _via_service(rules: Rules, rule: Rule, resource_type: str) -> str | None:
+    if not rule.via_service:
+        return None
+    for glob, service in rules.kms_via_service:
+        if fnmatch.fnmatchcase(resource_type, glob):
+            return service
+    return None
 
 
 def _principal(rules: Rules, rule: Rule, resource_type: str) -> str | None:

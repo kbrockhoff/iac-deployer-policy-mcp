@@ -324,10 +324,25 @@ class _Plan:
         grant.required = grant.required or required
 
 
-def _conditions(p: Permission) -> dict[str, dict[str, list[str]]]:
-    if not p.policy_conditions:
-        return {}
-    return {"StringEquals": {k: sorted(v) for k, v in p.policy_conditions}}
+VIA_SERVICE = "kms:ViaService"
+
+
+def _conditions(p: Permission, scope: "Scope", *, via_service: bool) -> dict[str, Any]:
+    """IAM Condition block for a permission's policy_conditions.
+
+    Templates like 'ec2.${Region}.amazonaws.com' get the scope's region (or '*').
+    kms:ViaService is only kept when `via_service` is set: when the key ARN is unknown and
+    the permission comes solely from rules (a service using the key on the deployer's
+    behalf); a direct KMS call by the provider would be denied by it.
+    """
+    blocks: dict[str, dict[str, list[str]]] = {}
+    for key, values in p.policy_conditions:
+        if key == VIA_SERVICE and not via_service:
+            continue
+        resolved = sorted({scope.arn(v) for v in values})
+        operator = "StringLike" if any("*" in v for v in resolved) else "StringEquals"
+        blocks.setdefault(operator, {})[key] = resolved
+    return dict(sorted(blocks.items()))
 
 
 def _statements(plan: _Plan, action_wildcards: bool) -> list[dict[str, Any]]:
@@ -486,6 +501,7 @@ def _build(
             if not _include(p, usage, include_conditional):
                 continue
             resources, note = _resources(p, usage, scope)
+            via_service = note is not None and set(p.sources) <= {"rule"}
             if resources != ["*"]:
                 resources = sorted({*resources, *(scope.arn(a) for a in owned(p.action))})
             if note:
@@ -498,7 +514,7 @@ def _build(
                     plans[tuple(group)].add(
                         p.action,
                         resources,
-                        _conditions(p),
+                        _conditions(p, scope, via_service=via_service),
                         resource_type=label,
                         phases=[str(ph) for ph in group if p.operation in LIFECYCLE_OPERATIONS[ph]],
                         required=p.required,

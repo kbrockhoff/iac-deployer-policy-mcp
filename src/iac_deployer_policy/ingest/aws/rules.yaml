@@ -30,6 +30,7 @@ attribute_rules:
       - kms:GenerateDataKey
       - kms:GenerateDataKeyWithoutPlaintext
     scope_to_argument: true
+    via_service: true
 
   - id: pass-role
     description: >-
@@ -78,6 +79,7 @@ resource_rules:
     operations: [read]
     actions: ['kms:Decrypt']
     scope_to_argument: true
+    via_service: true
 
 # Service principal receiving a passed role, by resource type (glob). Used by rules
 # with passed_to_service: true to add an iam:PassedToService condition.
@@ -102,6 +104,43 @@ passed_to_service:
   'aws_pipes_pipe': pipes.amazonaws.com
   'aws_datasync_*': datasync.amazonaws.com
   'aws_backup_*': backup.amazonaws.com
+
+# AWS service that uses a customer managed KMS key on the deployer's behalf, by resource
+# type (glob, first match wins). Rules with via_service: true record a kms:ViaService
+# condition of '<service>.${Region}.amazonaws.com'. generate_policy applies it only when the
+# key ARN is unknown at plan time and the permission comes solely from rules (a direct KMS
+# call by the provider would be denied by it).
+kms_via_service:
+  'aws_ebs_*': ec2
+  'aws_instance': ec2
+  'aws_launch_template': ec2
+  'aws_spot_instance_request': ec2
+  'aws_ami*': ec2
+  'aws_db_*': rds
+  'aws_rds_*': rds
+  'aws_docdb_*': rds
+  'aws_neptune_*': rds
+  'aws_s3_*': s3
+  'aws_lambda_*': lambda
+  'aws_secretsmanager_*': secretsmanager
+  'aws_ssm_*': ssm
+  'aws_dynamodb_*': dynamodb
+  'aws_sqs_*': sqs
+  'aws_sns_*': sns
+  'aws_cloudwatch_log_*': logs
+  'aws_efs_*': elasticfilesystem
+  'aws_redshift_*': redshift
+  'aws_kinesis_*': kinesis
+  'aws_elasticache_*': elasticache
+  'aws_eks_*': eks
+  'aws_ecr_*': ecr
+  'aws_backup_*': backup
+  'aws_glue_*': glue
+  'aws_sagemaker_*': sagemaker
+  'aws_opensearch_*': es
+  'aws_fsx_*': fsx
+  'aws_codebuild_*': codebuild
+  'aws_cloudtrail*': cloudtrail
 
 # Services that create a service-linked role the first time they are used in an
 # account. generate_policy grants iam:CreateServiceLinkedRole scoped to these with an
