@@ -1,0 +1,20 @@
+[
+ {
+  "service": "s3",
+  "serviceName": "S3",
+  "url": "https://example.test/v1/s3/s3.json",
+  "modified": 1796756524
+ },
+ {
+  "service": "iam",
+  "serviceName": "IAM",
+  "url": "https://example.test/v1/iam/iam.json",
+  "modified": 1796756525
+ },
+ {
+  "service": "ec2",
+  "serviceName": "EC2",
+  "url": "https://example.test/v1/ec2/ec2.json",
+  "modified": 1797454926
+ }
+]

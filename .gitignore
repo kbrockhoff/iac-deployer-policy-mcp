@@ -228,3 +228,22 @@ __marimo__/
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+deppolicy.sqlite*
+
+# Go (analyzer/)
+*.exe
+*.exe~
+*.dll
+*.dylib
+*.test
+*.out
+*.coverprofile
+go.work
+go.work.sum
+/analyzer/tfsdkcalls
+calls.json
+# The Python patterns above ignore lib/, build/ and dist/ anywhere; Go packages may use
+# those names, so keep them under analyzer/.
+!/analyzer/**/lib/
+!/analyzer/**/build/
+!/analyzer/**/dist/

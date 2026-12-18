@@ -1,0 +1,473 @@
+{
+ "Actions": [
+  {
+   "ActionConditionKeys": [
+    "aws:RequestTag/${TagKey}",
+    "aws:TagKeys",
+    "s3:ResourceAccount",
+    "s3:TlsVersion",
+    "s3:authType",
+    "s3:locationconstraint",
+    "s3:signatureAge",
+    "s3:signatureversion",
+    "s3:x-amz-acl",
+    "s3:x-amz-bucket-namespace",
+    "s3:x-amz-content-sha256",
+    "s3:x-amz-grant-full-control",
+    "s3:x-amz-grant-read",
+    "s3:x-amz-grant-read-acp",
+    "s3:x-amz-grant-write",
+    "s3:x-amz-grant-write-acp",
+    "s3:x-amz-object-ownership"
+   ],
+   "Annotations": {
+    "Properties": {
+     "IsDataPlane": false,
+     "IsList": false,
+     "IsPermissionManagement": false,
+     "IsTaggingOnly": false,
+     "IsWrite": true
+    }
+   },
+   "Name": "CreateBucket",
+   "Resources": [
+    {
+     "Name": "bucket"
+    }
+   ],
+   "SupportedBy": {
+    "IAM Access Analyzer Policy Generation": true,
+    "IAM Action Last Accessed": true
+   }
+  },
+  {
+   "ActionConditionKeys": [
+    "s3:ResourceAccount",
+    "s3:TlsVersion",
+    "s3:authType",
+    "s3:signatureAge",
+    "s3:signatureversion",
+    "s3:x-amz-content-sha256"
+   ],
+   "Annotations": {
+    "Properties": {
+     "IsDataPlane": false,
+     "IsList": false,
+     "IsPermissionManagement": false,
+     "IsTaggingOnly": false,
+     "IsWrite": false
+    }
+   },
+   "Name": "GetBucketPolicy",
+   "Resources": [
+    {
+     "Name": "accesspoint"
+    },
+    {
+     "Name": "bucket"
+    }
+   ],
+   "SupportedBy": {
+    "IAM Access Analyzer Policy Generation": true,
+    "IAM Action Last Accessed": true
+   }
+  },
+  {
+   "ActionConditionKeys": [
+    "s3:AccessGrantsInstanceArn",
+    "s3:ResourceAccount",
+    "s3:TlsVersion",
+    "s3:authType",
+    "s3:delimiter",
+    "s3:max-keys",
+    "s3:prefix",
+    "s3:signatureAge",
+    "s3:signatureversion",
+    "s3:x-amz-content-sha256"
+   ],
+   "Annotations": {
+    "Properties": {
+     "IsDataPlane": true,
+     "IsList": true,
+     "IsPermissionManagement": false,
+     "IsTaggingOnly": false,
+     "IsWrite": false
+    }
+   },
+   "Name": "ListBucket",
+   "Resources": [
+    {
+     "Name": "accesspoint"
+    },
+    {
+     "Name": "bucket"
+    }
+   ],
+   "SupportedBy": {
+    "IAM Access Analyzer Policy Generation": false,
+    "IAM Action Last Accessed": false
+   }
+  },
+  {
+   "ActionConditionKeys": [
+    "s3:ResourceAccount",
+    "s3:TlsVersion",
+    "s3:authType",
+    "s3:signatureAge",
+    "s3:signatureversion",
+    "s3:x-amz-acl",
+    "s3:x-amz-content-sha256",
+    "s3:x-amz-grant-full-control",
+    "s3:x-amz-grant-read",
+    "s3:x-amz-grant-read-acp",
+    "s3:x-amz-grant-write",
+    "s3:x-amz-grant-write-acp"
+   ],
+   "Annotations": {
+    "Properties": {
+     "IsDataPlane": false,
+     "IsList": false,
+     "IsPermissionManagement": true,
+     "IsTaggingOnly": false,
+     "IsWrite": true
+    }
+   },
+   "Name": "PutBucketAcl",
+   "Resources": [
+    {
+     "Name": "bucket"
+    }
+   ],
+   "SupportedBy": {
+    "IAM Access Analyzer Policy Generation": true,
+    "IAM Action Last Accessed": true
+   }
+  },
+  {
+   "ActionConditionKeys": [
+    "s3:ResourceAccount",
+    "s3:TlsVersion",
+    "s3:authType",
+    "s3:signatureAge",
+    "s3:signatureversion"
+   ],
+   "Annotations": {
+    "Properties": {
+     "IsDataPlane": false,
+     "IsList": false,
+     "IsPermissionManagement": false,
+     "IsTaggingOnly": false,
+     "IsWrite": true
+    }
+   },
+   "Name": "PutBucketObjectLockConfiguration",
+   "Resources": [
+    {
+     "Name": "bucket"
+    }
+   ],
+   "SupportedBy": {
+    "IAM Access Analyzer Policy Generation": true,
+    "IAM Action Last Accessed": true
+   }
+  },
+  {
+   "ActionConditionKeys": [
+    "s3:ResourceAccount",
+    "s3:TlsVersion",
+    "s3:authType",
+    "s3:signatureAge",
+    "s3:signatureversion",
+    "s3:x-amz-content-sha256"
+   ],
+   "Annotations": {
+    "Properties": {
+     "IsDataPlane": false,
+     "IsList": false,
+     "IsPermissionManagement": true,
+     "IsTaggingOnly": false,
+     "IsWrite": true
+    }
+   },
+   "Name": "PutBucketOwnershipControls",
+   "Resources": [
+    {
+     "Name": "bucket"
+    }
+   ],
+   "SupportedBy": {
+    "IAM Access Analyzer Policy Generation": true,
+    "IAM Action Last Accessed": true
+   }
+  },
+  {
+   "ActionConditionKeys": [
+    "s3:ResourceAccount",
+    "s3:TlsVersion",
+    "s3:authType",
+    "s3:signatureAge",
+    "s3:signatureversion",
+    "s3:x-amz-content-sha256"
+   ],
+   "Annotations": {
+    "Properties": {
+     "IsDataPlane": false,
+     "IsList": false,
+     "IsPermissionManagement": false,
+     "IsTaggingOnly": true,
+     "IsWrite": true
+    }
+   },
+   "Name": "PutBucketTagging",
+   "Resources": [
+    {
+     "Name": "bucket"
+    }
+   ],
+   "SupportedBy": {
+    "IAM Access Analyzer Policy Generation": true,
+    "IAM Action Last Accessed": false
+   }
+  },
+  {
+   "ActionConditionKeys": [
+    "s3:ResourceAccount",
+    "s3:TlsVersion",
+    "s3:authType",
+    "s3:signatureAge",
+    "s3:signatureversion",
+    "s3:x-amz-content-sha256"
+   ],
+   "Annotations": {
+    "Properties": {
+     "IsDataPlane": false,
+     "IsList": false,
+     "IsPermissionManagement": false,
+     "IsTaggingOnly": false,
+     "IsWrite": true
+    }
+   },
+   "Name": "PutBucketVersioning",
+   "Resources": [
+    {
+     "Name": "bucket"
+    }
+   ],
+   "SupportedBy": {
+    "IAM Access Analyzer Policy Generation": true,
+    "IAM Action Last Accessed": true
+   }
+  }
+ ],
+ "ConditionKeys": [
+  {
+   "Name": "aws:RequestTag/${TagKey}",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "aws:TagKeys",
+   "Types": [
+    "ArrayOfString"
+   ]
+  },
+  {
+   "Name": "s3:AccessGrantsInstanceArn",
+   "Types": [
+    "ARN"
+   ]
+  },
+  {
+   "Name": "s3:ResourceAccount",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "s3:TlsVersion",
+   "Types": [
+    "Numeric"
+   ]
+  },
+  {
+   "Name": "s3:authType",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "s3:delimiter",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "s3:locationconstraint",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "s3:max-keys",
+   "Types": [
+    "Numeric"
+   ]
+  },
+  {
+   "Name": "s3:prefix",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "s3:signatureAge",
+   "Types": [
+    "Numeric"
+   ]
+  },
+  {
+   "Name": "s3:signatureversion",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "s3:x-amz-acl",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "s3:x-amz-bucket-namespace",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "s3:x-amz-content-sha256",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "s3:x-amz-grant-full-control",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "s3:x-amz-grant-read",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "s3:x-amz-grant-read-acp",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "s3:x-amz-grant-write",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "s3:x-amz-grant-write-acp",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "s3:x-amz-object-ownership",
+   "Types": [
+    "String"
+   ]
+  }
+ ],
+ "Name": "s3",
+ "Operations": [
+  {
+   "AuthorizedActions": [
+    {
+     "Name": "CreateBucket",
+     "Service": "s3"
+    },
+    {
+     "Name": "PutBucketAcl",
+     "Service": "s3"
+    },
+    {
+     "Name": "PutBucketObjectLockConfiguration",
+     "Service": "s3"
+    },
+    {
+     "Name": "PutBucketOwnershipControls",
+     "Service": "s3"
+    },
+    {
+     "Name": "PutBucketVersioning",
+     "Service": "s3"
+    }
+   ],
+   "Name": "CreateBucket",
+   "SDK": [
+    {
+     "Method": "create_bucket",
+     "Name": "s3",
+     "Package": "Boto3"
+    },
+    {
+     "Method": "create_bucket",
+     "Name": "s3control",
+     "Package": "Boto3"
+    }
+   ]
+  },
+  {
+   "AuthorizedActions": [
+    {
+     "Name": "ListBucket",
+     "Service": "s3"
+    }
+   ],
+   "Name": "HeadBucket",
+   "SDK": [
+    {
+     "Method": "head_bucket",
+     "Name": "s3",
+     "Package": "Boto3"
+    }
+   ]
+  }
+ ],
+ "Resources": [
+  {
+   "ARNFormats": [
+    "arn:${Partition}:s3:${Region}:${Account}:accesspoint/${AccessPointName}"
+   ],
+   "ConditionKeys": [
+    "aws:ResourceTag/${TagKey}",
+    "s3:AccessPointNetworkOrigin",
+    "s3:AccessPointTag/${TagKey}",
+    "s3:DataAccessPointAccount",
+    "s3:DataAccessPointArn"
+   ],
+   "Name": "accesspoint"
+  },
+  {
+   "ARNFormats": [
+    "arn:${Partition}:s3:::${BucketName}"
+   ],
+   "ConditionKeys": [
+    "aws:ResourceTag/${TagKey}",
+    "s3:BucketTag/${TagKey}"
+   ],
+   "Name": "bucket"
+  }
+ ],
+ "ServiceName": "S3",
+ "Version": "v1.5"
+}

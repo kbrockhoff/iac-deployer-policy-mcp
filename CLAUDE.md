@@ -60,17 +60,105 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 
 ## Build & Test
 
-_Add your build and test commands here_
+Python 3.12+ project managed with [uv](https://docs.astral.sh/uv/). Source is in
+`src/iac_deployer_policy/`, tests in `tests/`.
 
 ```bash
-# Example:
-# npm install
-# npm test
+uv sync                      # Install dependencies (incl. dev group)
+uv run ruff check            # Lint
+uv run ruff format --check   # Format check (drop --check to fix)
+uv run pytest                # Tests
+uv run deppolicy-mcp --help     # MCP server (stdio)
+uv run deppolicy-ingest init-db # Create/migrate the SQLite schema
+uv run deppolicy-ingest fetch-db  # Download the latest published database instead of ingesting
+uv run deppolicy-ingest run aws # Ingest the current AWS provider release (runs the Go analyzer)
+uv run deppolicy-ingest run aws --sdk-calls calls.json  # ...using existing analyzer output
+uv run deppolicy-ingest run aws --diff-out changes.md  # ...and write the permission diff
+uv run deppolicy-ingest diff 6.74.0 [6.75.0] [--format json]  # diff two ingested releases
+uv run deppolicy-ingest run aws --catalog-only  # AWS action catalog only
 ```
+
+Empirical capture runs a fixture from `fixtures/terraform/` against the active AWS
+session (creates and destroys real resources; refuses without `--apply`) and compares
+the SDK calls in the provider's debug log with the database:
+
+```bash
+uv run deppolicy-ingest capture fixtures/terraform/iam_role --apply [--write]
+uv run deppolicy-ingest capture-log tf-debug.log --operation create [--write]
+```
+
+The integration benchmark proves generated policies: for each fixture it plans with the
+active session, generates the policy from that plan, creates a temporary IAM role under
+`/deppolicy-bench/` with only that policy, and runs plan/apply/refresh/destroy as the
+role, failing on any access denial (billable resources; refuses without `--apply`):
+
+```bash
+AWS_PROFILE=<profile> AWS_REGION=us-east-1 \
+  uv run --extra benchmark deppolicy-ingest benchmark fixtures/terraform/* --apply
+```
+
+The Go analyzer (`analyzer/`, its own module) extracts SDK calls per resource from a
+terraform-provider-aws checkout:
+
+```bash
+cd analyzer && go vet ./... && go test ./...      # fixture-based tests
+go run ./cmd/tfsdkcalls -dir <provider-checkout> -version 6.75.0 -git-ref v6.75.0 -out calls.json
+TFSDKCALLS_PROVIDER_DIR=<provider-checkout> go test -run TestRealProvider ./internal/analyze
+```
+
+`.github/workflows/ingest-aws.yml` runs `deppolicy-ingest run aws --if-new` daily (no
+AWS credentials needed): it restores the database from the latest `aws-db-*` GitHub
+release and, when a new hashicorp/aws release was ingested, publishes
+`aws-db-v<version>` with the gzipped database and the permission diff as release notes.
+
+Releases: `.github/workflows/release.yml` runs release-please (token
+`RELEASE_PLEASE_TOKEN`) from conventional commits on main. Merging its release PR tags
+`vX.Y.Z` (versions kept in sync in `pyproject.toml`, `__init__.py` and `uv.lock`),
+attaches the sdist/wheel and `tfsdkcalls` binaries to the GitHub release, and publishes
+to PyPI with trusted publishing (environment `pypi`).
+
+The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
+`./deppolicy.sqlite`. Downloads are cached in `--cache-dir` (default
+`~/.cache/deppolicy`). Schema changes are new numbered files in
+`src/iac_deployer_policy/db/migrations/` (tracked via `PRAGMA user_version`).
 
 ## Architecture Overview
 
-_Add a brief overview of your project architecture_
+- `db/` — SQLite schema (numbered migrations) and `PermissionStore`. Permissions are
+  stored per CRUD operation with a provider-version range; plan/apply/destroy are
+  composed at query time.
+- `ingest/` — `deppolicy-ingest`. A provider adapter (`ingest/base.py`
+  `ProviderAdapter`) returns a full `Snapshot` of the provider's current release;
+  `ingest/runner.py` reconciles it with the DB (new rows start at the release,
+  missing rows end at it, scoped to the snapshot's managed provenance sources so manual
+  and empirical entries survive) and records each run in `ingest_runs`. For AWS the
+  snapshot includes SDK calls from the Go analyzer (checked out and run automatically,
+  cached under the cache dir); IAM actions are derived from SDK calls at query time via
+  the catalog's operation map, merged with stored (manual/empirical/rule) permissions.
+  Cross-service permissions (KMS on encrypted resources, iam:PassRole, Lambda VPC
+  checks, service-linked roles) come from the curated `ingest/aws/rules.yaml`, expanded
+  per resource at ingest (provenance `rule`) with `resource_from` / `policy_conditions`
+  scoping hints. KMS rules record a `kms:ViaService` template (`kms_via_service` map),
+  applied by `generate_policy` only when the key ARN is unknown and the permission comes
+  solely from rules. Check rules against a real schema with
+  `DEPPOLICY_SCHEMA_JSON=<terraform providers schema -json output> uv run pytest tests/test_rules.py`. New providers:
+  add an adapter and register it in `ingest/registry.py`.
+- `analyzer/` — Go module `tfsdkcalls`: type-checks the provider (`go/packages`), finds
+  resource registrations and CRUD entry points, walks the call graph (including
+  exports.go function aliases and tag interceptors) and emits SDK calls with triggering
+  arguments as JSON (`schema_version` 1) for the Python ingest. Precision rules
+  (verified against captures): guards via boolean locals and `getTagsIn(ctx)` arguments
+  make calls conditional; calls in range loops or error-check branches are medium
+  confidence; interceptor `ListTags` is dropped when the read path calls `setTagsOut`.
+- `tools.py` / `policy.py` — MCP tool logic, independent of FastMCP. `policy.py`
+  (`generate_policy`) takes resource types, `terraform show -json` plans (argument
+  presence from the plan's configuration, target ARNs from planned values) or HCL, and
+  emits deterministic, size-split IAM documents with ARN scoping, conditions and a
+  `review` list for approximate scoping. `coverage.py` (`check_policy_coverage`) reuses
+  the same requirements (`policy._build`) to evaluate an existing policy: missing,
+  partial, denied, conditional, over-scoped grants and excess actions (wildcards
+  expanded against the catalog).
+- `server.py` — `deppolicy-mcp`, a FastMCP stdio server over a read-only store.
 
 ## Conventions & Patterns
 

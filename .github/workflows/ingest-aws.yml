@@ -1,0 +1,102 @@
+# Ingest each new hashicorp/aws release unattended (deppolicy-acr.8).
+#
+# Daily, the workflow restores the permissions database from the latest `aws-db-*`
+# GitHub release, ingests the provider's current release if it is new (catalog, schema,
+# Go source analysis, rules), and publishes a new release with the updated database and
+# the permission diff versus the previous release as release notes. No AWS credentials
+# are needed: every input is public (Terraform registry, AWS service reference, GitHub).
+name: ingest-aws
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Ingest even if the current release is already in the database"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ingest-aws
+  cancel-in-progress: false
+
+env:
+  DEPPOLICY_DB: ${{ github.workspace }}/work/deppolicy.sqlite
+  XDG_CACHE_HOME: ${{ github.workspace }}/work/cache
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: analyzer/go.mod
+          cache-dependency-path: analyzer/go.sum
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
+      - name: Restore the previous database
+        run: |
+          mkdir -p work
+          tag=$(gh release list --limit 100 --json tagName,isDraft \
+                  --jq '[.[] | select(.isDraft | not) | .tagName
+                         | select(startswith("aws-db-"))][0] // ""')
+          if [ -n "$tag" ]; then
+            gh release download "$tag" --pattern 'deppolicy.sqlite.gz' --dir work
+            gunzip work/deppolicy.sqlite.gz
+            echo "Restored database from $tag"
+          else
+            echo "No previous database release; starting fresh"
+          fi
+
+      - name: Ingest the current hashicorp/aws release
+        run: |
+          if_new="--if-new"
+          if [ "${{ inputs.force }}" = "true" ]; then if_new=""; fi
+          uv run deppolicy-ingest run aws $if_new \
+            --status-out work/status.json --diff-out work/permission-diff.md
+          cat work/status.json
+
+      - name: Publish the database and permission diff
+        run: |
+          ingested=$(jq -r '.ingested' work/status.json)
+          if [ "$ingested" != "true" ]; then
+            echo "Nothing new to publish"
+            exit 0
+          fi
+          version=$(jq -r '.version' work/status.json)
+          previous=$(jq -r '.previous_version // "none"' work/status.json)
+          gzip -9 --keep work/deppolicy.sqlite
+          (cd work && sha256sum deppolicy.sqlite.gz > deppolicy.sqlite.gz.sha256)
+          notes=work/release-notes.md
+          {
+            echo "Permissions database for hashicorp/aws ${version}."
+            echo
+            if [ -f work/permission-diff.md ]; then
+              cat work/permission-diff.md
+            else
+              echo "Initial database (no previous release to compare; previous: ${previous})."
+            fi
+          } > "$notes"
+          tag="aws-db-v${version}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            tag="${tag}-$(date -u +%Y%m%d%H%M)"
+          fi
+          assets=(work/deppolicy.sqlite.gz work/deppolicy.sqlite.gz.sha256 work/status.json)
+          [ -f work/permission-diff.md ] && assets+=(work/permission-diff.md)
+          gh release create "$tag" "${assets[@]}" \
+            --title "AWS permissions database ${version}" \
+            --notes-file "$notes" --target "${{ github.sha }}"
+          echo "Published $tag"

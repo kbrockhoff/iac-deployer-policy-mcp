@@ -1,0 +1,188 @@
+# Curated cross-service permission rules for hashicorp/aws (deppolicy-acr.9 / .19).
+#
+# These cover permissions the provider's own SDK calls do not show: actions an AWS
+# service performs on the deployer's behalf (KMS on encrypted resources), roles handed
+# to a service (iam:PassRole), describe checks a service makes (Lambda VPC config) and
+# service-linked roles created on first use.
+#
+# Rules are expanded at ingest into conditional permissions (provenance source "rule").
+# The condition is the top-level argument that triggers the rule; resource_from records
+# the argument path(s) whose value is the target ARN, so policies can be scoped to it.
+# Actions may use '*' wildcards, expanded against the AWS action catalog.
+
+version: 1
+
+# Generic rules, matched on the last segment of any argument path (so nested arguments
+# such as encryption_configuration.kms_key_arn match too). Computed-only attributes
+# (outputs) never match.
+attribute_rules:
+  - id: kms-customer-managed-key
+    description: >-
+      Services encrypt with a customer managed key on the caller's behalf (forward
+      access sessions), so the deployer needs to use the key.
+    leaf_pattern: '^(?:[a-z0-9_]*_)?kms(?:_master)?_key(?:_id|_arn|_identifier)?$|^kms_arn$'
+    exclude_resources: ['aws_kms_*']
+    operations: [create, update]
+    actions:
+      - kms:DescribeKey
+      - kms:CreateGrant
+      - kms:Decrypt
+      - kms:GenerateDataKey
+      - kms:GenerateDataKeyWithoutPlaintext
+    scope_to_argument: true
+    via_service: true
+
+  - id: pass-role
+    description: >-
+      Handing a role to a service requires iam:PassRole on that role, conditioned on
+      the receiving service where it is known.
+    leaf_pattern: '^(?:[a-z0-9_]*_)?role_arns?$|^(?:execution|service|iam)_role$|^role$'
+    exclude_resources: ['aws_iam_*']
+    operations: [create, update]
+    actions: ['iam:PassRole']
+    scope_to_argument: true
+    passed_to_service: true
+
+# Rules for specific resources and arguments.
+resource_rules:
+  - id: lambda-vpc-config
+    description: Lambda validates the VPC configuration with the caller's credentials.
+    resources: [aws_lambda_function]
+    arguments: [vpc_config]
+    operations: [create, update]
+    actions: ['ec2:DescribeSecurityGroups', 'ec2:DescribeSubnets', 'ec2:DescribeVpcs']
+
+  - id: instance-profile-pass-role
+    description: >-
+      Launching with an instance profile passes its role to EC2 (scope with the
+      profile's role).
+    resources: [aws_instance, aws_spot_instance_request]
+    arguments: [iam_instance_profile]
+    operations: [create, update]
+    actions: ['iam:PassRole']
+    scope_to_argument: true
+    passed_to_service: ec2.amazonaws.com
+
+  - id: launch-template-instance-profile
+    description: Launch templates that reference an instance profile pass its role to EC2.
+    resources: [aws_launch_template]
+    arguments: [iam_instance_profile.arn, iam_instance_profile.name]
+    operations: [create, update]
+    actions: ['iam:PassRole']
+    scope_to_argument: true
+    passed_to_service: ec2.amazonaws.com
+
+  - id: ssm-secure-string-read
+    description: Reading a SecureString parameter decrypts it with its KMS key.
+    resources: [aws_ssm_parameter]
+    arguments: [key_id]
+    operations: [read]
+    actions: ['kms:Decrypt']
+    scope_to_argument: true
+    via_service: true
+
+# Service principal receiving a passed role, by resource type (glob). Used by rules
+# with passed_to_service: true to add an iam:PassedToService condition.
+passed_to_service:
+  'aws_lambda_*': lambda.amazonaws.com
+  'aws_ecs_task_definition': ecs-tasks.amazonaws.com
+  'aws_ecs_service': ecs.amazonaws.com
+  'aws_sfn_*': states.amazonaws.com
+  'aws_codebuild_*': codebuild.amazonaws.com
+  'aws_codepipeline*': codepipeline.amazonaws.com
+  'aws_glue_*': glue.amazonaws.com
+  'aws_sagemaker_*': sagemaker.amazonaws.com
+  'aws_cloudwatch_event_*': events.amazonaws.com
+  'aws_scheduler_*': scheduler.amazonaws.com
+  'aws_eks_cluster': eks.amazonaws.com
+  'aws_db_instance': monitoring.rds.amazonaws.com
+  'aws_kinesis_firehose_delivery_stream': firehose.amazonaws.com
+  'aws_batch_*': batch.amazonaws.com
+  'aws_appsync_*': appsync.amazonaws.com
+  'aws_api_gateway_account': apigateway.amazonaws.com
+  'aws_cloudformation_*': cloudformation.amazonaws.com
+  'aws_pipes_pipe': pipes.amazonaws.com
+  'aws_datasync_*': datasync.amazonaws.com
+  'aws_backup_*': backup.amazonaws.com
+
+# AWS service that uses a customer managed KMS key on the deployer's behalf, by resource
+# type (glob, first match wins). Rules with via_service: true record a kms:ViaService
+# condition of '<service>.${Region}.amazonaws.com'. generate_policy applies it only when the
+# key ARN is unknown at plan time and the permission comes solely from rules (a direct KMS
+# call by the provider would be denied by it).
+kms_via_service:
+  'aws_ebs_*': ec2
+  'aws_instance': ec2
+  'aws_launch_template': ec2
+  'aws_spot_instance_request': ec2
+  'aws_ami*': ec2
+  'aws_db_*': rds
+  'aws_rds_*': rds
+  'aws_docdb_*': rds
+  'aws_neptune_*': rds
+  'aws_s3_*': s3
+  'aws_lambda_*': lambda
+  'aws_secretsmanager_*': secretsmanager
+  'aws_ssm_*': ssm
+  'aws_dynamodb_*': dynamodb
+  'aws_sqs_*': sqs
+  'aws_sns_*': sns
+  'aws_cloudwatch_log_*': logs
+  'aws_efs_*': elasticfilesystem
+  'aws_redshift_*': redshift
+  'aws_kinesis_*': kinesis
+  'aws_elasticache_*': elasticache
+  'aws_eks_*': eks
+  'aws_ecr_*': ecr
+  'aws_backup_*': backup
+  'aws_glue_*': glue
+  'aws_sagemaker_*': sagemaker
+  'aws_opensearch_*': es
+  'aws_fsx_*': fsx
+  'aws_codebuild_*': codebuild
+  'aws_cloudtrail*': cloudtrail
+
+# Services that create a service-linked role the first time they are used in an
+# account. generate_policy grants iam:CreateServiceLinkedRole scoped to these with an
+# iam:AWSServiceName condition.
+service_linked_roles:
+  - service_name: ecs.amazonaws.com
+    resources: [aws_ecs_cluster, aws_ecs_service, aws_ecs_capacity_provider]
+  - service_name: elasticloadbalancing.amazonaws.com
+    resources: [aws_lb, aws_alb, aws_elb]
+  - service_name: autoscaling.amazonaws.com
+    resources: [aws_autoscaling_group]
+  - service_name: rds.amazonaws.com
+    resources: [aws_db_instance, aws_rds_cluster, aws_rds_cluster_instance]
+  - service_name: eks.amazonaws.com
+    resources: [aws_eks_cluster]
+  - service_name: eks-nodegroup.amazonaws.com
+    resources: [aws_eks_node_group]
+  - service_name: eks-fargate.amazonaws.com
+    resources: [aws_eks_fargate_profile]
+  - service_name: elasticache.amazonaws.com
+    resources: [aws_elasticache_cluster, aws_elasticache_replication_group]
+  - service_name: opensearchservice.amazonaws.com
+    resources: [aws_opensearch_domain]
+  - service_name: spot.amazonaws.com
+    resources: [aws_spot_instance_request]
+  - service_name: redshift.amazonaws.com
+    resources: [aws_redshift_cluster]
+  - service_name: transitgateway.amazonaws.com
+    resources: [aws_ec2_transit_gateway_vpc_attachment]
+  - service_name: elasticfilesystem.amazonaws.com
+    resources: [aws_efs_file_system]
+  - service_name: dax.amazonaws.com
+    resources: [aws_dax_cluster]
+  - service_name: globalaccelerator.amazonaws.com
+    resources: [aws_globalaccelerator_accelerator]
+
+# AWS-owned resources (no account ID in the ARN) that deployers commonly read.
+# generate_policy grants these patterns in addition to the account-scoped catalog
+# patterns, which cannot match them.
+aws_owned_resources:
+  - id: ssm-public-parameters
+    description: >-
+      Public SSM parameters, e.g. /aws/service/ami-amazon-linux-latest/... for AMI IDs.
+    actions: ['ssm:GetParameter', 'ssm:GetParameters', 'ssm:GetParametersByPath']
+    arn: 'arn:${Partition}:ssm:${Region}::parameter/aws/service/*'

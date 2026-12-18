@@ -1,0 +1,205 @@
+{
+ "Actions": [
+  {
+   "ActionConditionKeys": [
+    "aws:RequestTag/${TagKey}",
+    "aws:TagKeys",
+    "iam:PermissionsBoundary",
+    "iam:RequestSigninSessionDuration",
+    "iam:RoleTemplateARN"
+   ],
+   "Annotations": {
+    "Properties": {
+     "IsDataPlane": false,
+     "IsList": false,
+     "IsPermissionManagement": false,
+     "IsTaggingOnly": false,
+     "IsWrite": true
+    }
+   },
+   "Name": "CreateRole",
+   "Resources": [
+    {
+     "Name": "role"
+    }
+   ],
+   "SupportedBy": {
+    "IAM Access Analyzer Policy Generation": true,
+    "IAM Action Last Accessed": true
+   }
+  },
+  {
+   "ActionConditionKeys": [
+    "iam:PermissionsBoundary",
+    "iam:RoleTemplateARN"
+   ],
+   "Annotations": {
+    "Properties": {
+     "IsDataPlane": false,
+     "IsList": false,
+     "IsPermissionManagement": false,
+     "IsTaggingOnly": false,
+     "IsWrite": false
+    }
+   },
+   "Name": "GetRole",
+   "Resources": [
+    {
+     "Name": "role"
+    }
+   ],
+   "SupportedBy": {
+    "IAM Access Analyzer Policy Generation": true,
+    "IAM Action Last Accessed": true
+   }
+  },
+  {
+   "ActionConditionKeys": [
+    "iam:AssociatedResourceArn",
+    "iam:PassedToService"
+   ],
+   "Annotations": {
+    "Properties": {
+     "IsDataPlane": false,
+     "IsList": false,
+     "IsPermissionManagement": false,
+     "IsTaggingOnly": false,
+     "IsWrite": true
+    }
+   },
+   "Name": "PassRole",
+   "Resources": [
+    {
+     "Name": "role"
+    }
+   ],
+   "SupportedBy": {
+    "IAM Access Analyzer Policy Generation": false,
+    "IAM Action Last Accessed": false
+   }
+  },
+  {
+   "ActionConditionKeys": [
+    "aws:RequestTag/${TagKey}",
+    "aws:TagKeys",
+    "iam:RoleTemplateARN"
+   ],
+   "Annotations": {
+    "Properties": {
+     "IsDataPlane": false,
+     "IsList": false,
+     "IsPermissionManagement": false,
+     "IsTaggingOnly": true,
+     "IsWrite": true
+    }
+   },
+   "Name": "TagRole",
+   "Resources": [
+    {
+     "Name": "role"
+    }
+   ],
+   "SupportedBy": {
+    "IAM Access Analyzer Policy Generation": true,
+    "IAM Action Last Accessed": false
+   }
+  }
+ ],
+ "ConditionKeys": [
+  {
+   "Name": "aws:RequestTag/${TagKey}",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "aws:TagKeys",
+   "Types": [
+    "ArrayOfString"
+   ]
+  },
+  {
+   "Name": "iam:AssociatedResourceArn",
+   "Types": [
+    "ARN"
+   ]
+  },
+  {
+   "Name": "iam:PassedToService",
+   "Types": [
+    "String"
+   ]
+  },
+  {
+   "Name": "iam:PermissionsBoundary",
+   "Types": [
+    "ARN"
+   ]
+  },
+  {
+   "Name": "iam:RequestSigninSessionDuration",
+   "Types": [
+    "Numeric"
+   ]
+  },
+  {
+   "Name": "iam:RoleTemplateARN",
+   "Types": [
+    "ARN"
+   ]
+  }
+ ],
+ "Name": "iam",
+ "Operations": [
+  {
+   "AuthorizedActions": [
+    {
+     "Name": "CreateRole",
+     "Service": "iam"
+    },
+    {
+     "Name": "TagRole",
+     "Service": "iam"
+    }
+   ],
+   "Name": "CreateRole",
+   "SDK": [
+    {
+     "Method": "create_role",
+     "Name": "iam",
+     "Package": "Boto3"
+    }
+   ]
+  },
+  {
+   "AuthorizedActions": [
+    {
+     "Name": "GetRole",
+     "Service": "iam"
+    }
+   ],
+   "Name": "GetRole",
+   "SDK": [
+    {
+     "Method": "get_role",
+     "Name": "iam",
+     "Package": "Boto3"
+    }
+   ]
+  }
+ ],
+ "Resources": [
+  {
+   "ARNFormats": [
+    "arn:${Partition}:iam::${Account}:role/${RoleNameWithPath}"
+   ],
+   "ConditionKeys": [
+    "aws:ResourceTag/${TagKey}",
+    "iam:ResourceTag/${TagKey}"
+   ],
+   "Name": "role"
+  }
+ ],
+ "ServiceName": "IAM",
+ "Version": "v1.5"
+}

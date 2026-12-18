@@ -1,0 +1,3 @@
+"""Least-privilege permissions per Terraform resource for plan, apply and destroy."""
+
+__version__ = "0.1.0"  # x-release-please-version
