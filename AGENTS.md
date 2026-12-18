@@ -49,6 +49,16 @@ uv run deppolicy-ingest capture fixtures/terraform/iam_role --apply [--write]
 uv run deppolicy-ingest capture-log tf-debug.log --operation create [--write]
 ```
 
+The integration benchmark proves generated policies: for each fixture it plans with the
+active session, generates the policy from that plan, creates a temporary IAM role under
+`/deppolicy-bench/` with only that policy, and runs plan/apply/refresh/destroy as the
+role, failing on any access denial (billable resources; refuses without `--apply`):
+
+```bash
+AWS_PROFILE=<profile> AWS_REGION=us-east-1 \
+  uv run --extra benchmark deppolicy-ingest benchmark fixtures/terraform/* --apply
+```
+
 The Go analyzer (`analyzer/`, its own module) extracts SDK calls per resource from a
 terraform-provider-aws checkout:
 

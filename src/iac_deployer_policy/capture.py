@@ -323,13 +323,21 @@ def fixture_steps(fixture: Path) -> list[Step]:
 class Runner:
     """Runs terraform in a working copy of a fixture with debug logging."""
 
-    def __init__(self, fixture: Path, workdir: Path, terraform: str = "terraform") -> None:
+    def __init__(
+        self,
+        fixture: Path,
+        workdir: Path,
+        terraform: str = "terraform",
+        env: dict[str, str] | None = None,
+    ) -> None:
         self.fixture = fixture
         self.workdir = workdir
         self.terraform = terraform
+        self.env = env  # full environment to use instead of os.environ
 
     def run(self, args: list[str], log: Path | None = None) -> str:
-        env = {**os.environ, "TF_IN_AUTOMATION": "1", "CHECKPOINT_DISABLE": "1"}
+        base = self.env if self.env is not None else os.environ
+        env = {**base, "TF_IN_AUTOMATION": "1", "CHECKPOINT_DISABLE": "1"}
         if log:
             env.update({"TF_LOG": "DEBUG", "TF_LOG_PATH": str(log)})
         done = subprocess.run(

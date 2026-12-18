@@ -99,7 +99,58 @@ def build_parser() -> argparse.ArgumentParser:
     _add_db_arg(caplog)
     caplog.add_argument("--write", action="store_true", help="Record observed calls as empirical.")
     caplog.add_argument("--label", default=None, help="Provenance label for --write.")
+    bench = commands.add_parser(
+        "benchmark",
+        help="Prove generated policies: apply and destroy fixtures as a temporary IAM role "
+        "restricted to the generated policy (creates real, billable resources).",
+    )
+    bench.add_argument("fixtures", type=Path, nargs="+", help="Fixture directories.")
+    _add_db_arg(bench)
+    bench.add_argument("--apply", action="store_true", help="Actually run against AWS.")
+    bench.add_argument(
+        "--region",
+        default=None,
+        help="AWS region (default: $AWS_REGION or $AWS_DEFAULT_REGION).",
+    )
     return parser
+
+
+def _benchmark_main(args: argparse.Namespace, db_path: Path) -> int:
+    import os
+
+    from iac_deployer_policy import benchmark
+
+    region = args.region or os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
+    names = ", ".join(f.name for f in args.fixtures)
+    if not args.apply:
+        print(
+            f"benchmark would, for each of {names}: plan with the active AWS session, create a "
+            "temporary IAM role with the generated policy, and plan/apply/refresh/destroy the "
+            "fixture as that role (real, billable resources), then delete the role.\n"
+            "Re-run with --apply to proceed.",
+            file=sys.stderr,
+        )
+        return 2
+    if not region:
+        print("deppolicy-ingest: set --region or AWS_REGION", file=sys.stderr)
+        return 1
+    store = PermissionStore(connect(db_path, read_only=True))
+    results = []
+    try:
+        account = benchmark.Boto3Account()
+        for fixture in args.fixtures:
+            print(f"benchmark: {fixture.name} ...", file=sys.stderr, flush=True)
+            result = benchmark.run_benchmark(store, fixture, account, region=region)
+            status = "PASS" if result.passed else "FAIL"
+            print(f"benchmark: {fixture.name} {status}", file=sys.stderr, flush=True)
+            results.append(result.to_dict())
+    except (RuntimeError, LookupError, ValueError) as exc:
+        print(f"deppolicy-ingest: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        store.close()
+    print(json.dumps({"results": results}, indent=1, sort_keys=True))
+    return 0 if all(r["passed"] for r in results) else 1
 
 
 def _capture_main(args: argparse.Namespace, db_path: Path) -> int:
@@ -148,6 +199,8 @@ def main(argv: list[str] | None = None) -> int:
     db_path = args.db or default_db_path()
     if args.command in ("capture", "capture-log"):
         return _capture_main(args, db_path)
+    if args.command == "benchmark":
+        return _benchmark_main(args, db_path)
     if args.command == "init-db":
         version = init_db(db_path)
         print(f"{db_path}: schema version {version}")
