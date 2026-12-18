@@ -111,7 +111,10 @@ The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
 - `analyzer/` — Go module `tfsdkcalls`: type-checks the provider (`go/packages`), finds
   resource registrations and CRUD entry points, walks the call graph (including
   exports.go function aliases and tag interceptors) and emits SDK calls with triggering
-  arguments as JSON (`schema_version` 1) for the Python ingest.
+  arguments as JSON (`schema_version` 1) for the Python ingest. Precision rules
+  (verified against captures): guards via boolean locals and `getTagsIn(ctx)` arguments
+  make calls conditional; calls in range loops or error-check branches are medium
+  confidence; interceptor `ListTags` is dropped when the read path calls `setTagsOut`.
 - `tools.py` / `policy.py` — MCP tool logic, independent of FastMCP. `policy.py`
   (`generate_policy`) takes resource types, `terraform show -json` plans (argument
   presence from the plan's configuration, target ARNs from planned values) or HCL, and

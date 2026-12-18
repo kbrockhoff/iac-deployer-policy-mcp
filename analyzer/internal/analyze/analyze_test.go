@@ -49,6 +49,8 @@ func find(t *testing.T, r Result, kind, name string) ResourceType {
 	return ResourceType{}
 }
 
+func callsOf(rt ResourceType, op string) []string { return calls(rt, op) }
+
 // calls renders an operation's calls as "pkg.Op" or "pkg.Op[cond]", plus "~" for medium
 // confidence.
 func calls(rt ResourceType, op string) []string {
@@ -86,6 +88,7 @@ func TestRegistrations(t *testing.T) {
 		"resource:aws_thing:sdkv2",
 		"resource:aws_thing_fw:framework",
 		"resource:aws_thing_inline:sdkv2",
+		"resource:aws_thing_refined:sdkv2",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("registrations:\n got  %v\n want %v", got, want)
@@ -179,6 +182,23 @@ func TestFrameworkResource(t *testing.T) {
 	}
 }
 
+func TestRefinements(t *testing.T) {
+	rt := find(t, fixture(t), "resource", "aws_thing_refined")
+	// getTagsIn passed to a helper: conditional on tags. The resource sets its own tags
+	// (setTagsOut), so no interceptor ListTagsForResource anywhere.
+	assertCalls(t, rt, "create",
+		"fake.CreateThing", "fake.DescribeDefaults~", "fake.GetThing", "fake.TagResource[tags]")
+	// Error fallback: medium confidence.
+	assertCalls(t, rt, "read", "fake.DescribeDefaults~", "fake.GetThing")
+	// Guard through a local variable; interceptor UpdateTags stays, and so does the
+	// update-time ListTags for unknown tags_all (both conditional on tags).
+	assertCalls(t, rt, "update",
+		"fake.DescribeDefaults~", "fake.GetThing", "fake.ListTagsForResource[tags]~",
+		"fake.PutThingPolicy[policy]", "fake.TagResource[tags]~")
+	// Range loop: medium confidence, DeleteThing stays high.
+	assertCalls(t, rt, "delete", "fake.DeleteThing", "fake.DeleteThingPolicy~")
+}
+
 func TestEphemeralResource(t *testing.T) {
 	rt := find(t, fixture(t), "ephemeral", "aws_thing_secret")
 	// Open and Close are both reads: Terraform opens ephemeral resources in every phase.
@@ -225,15 +245,24 @@ func TestRealProvider(t *testing.T) {
 
 	expect := map[string]map[string][]string{
 		"aws_s3_bucket": {
-			"read":   {"s3.HeadBucket", "s3.GetBucketPolicy", "s3.GetBucketVersioning", "s3.GetBucketTagging~"},
-			"create": {"s3.CreateBucket", "s3.PutBucketPolicy[policy]", "s3.PutBucketVersioning[versioning]"},
-			"delete": {"s3.DeleteBucket", "s3.ListObjectVersions[force_destroy]"},
+			"read": {"s3.HeadBucket", "s3.GetBucketPolicy", "s3.GetBucketVersioning", "s3.GetBucketTagging~"},
+			// Tagging during create goes through bucketCreateTags(getTagsIn(ctx)): tags only;
+			// the ACL guard is a local flag (aclChanged || grantEmptied).
+			"create": {"s3.CreateBucket", "s3.PutBucketPolicy[policy]", "s3.PutBucketVersioning[versioning]",
+				"s3.PutBucketTagging[tags]", "s3.PutBucketAcl[acl,grant]"},
+			// force_destroy empties the bucket object by object (loops): medium confidence.
+			"delete": {"s3.DeleteBucket", "s3.ListObjectVersions[force_destroy]~"},
 		},
 		"aws_iam_role": {
-			"read":   {"iam.GetRole", "iam.ListAttachedRolePolicies", "iam.ListRolePolicies", "iam.ListRoleTags~"},
-			"create": {"iam.CreateRole", "iam.PutRolePolicy[inline_policy]", "iam.AttachRolePolicy[managed_policy_arns]"},
-			"update": {"iam.UpdateAssumeRolePolicy[assume_role_policy]", "iam.TagRole[tags]~"},
-			"delete": {"iam.DeleteRole", "iam.DetachRolePolicy", "iam.DeleteRolePolicy"},
+			// Read sets its own tags (setTagsOut), so the interceptor's ListRoleTags is gone;
+			// per-policy calls in loops are medium confidence (deppolicy-acr.21).
+			"read": {"iam.GetRole", "iam.ListAttachedRolePolicies", "iam.ListRolePolicies",
+				"iam.GetRolePolicy~"},
+			"create": {"iam.CreateRole", "iam.PutRolePolicy[inline_policy]~",
+				"iam.AttachRolePolicy[managed_policy_arns]~", "iam.TagRole[tags]"},
+			"update": {"iam.UpdateAssumeRolePolicy[assume_role_policy]", "iam.TagRole[tags]~",
+				"iam.ListRoleTags[tags]~"},
+			"delete": {"iam.DeleteRole", "iam.DetachRolePolicy~", "iam.DeleteRolePolicy~"},
 		},
 		"aws_instance": {
 			"read":   {"ec2.DescribeInstances", "ec2.DescribeInstanceAttribute", "ec2.GetPasswordData[get_password_data]"},
@@ -247,7 +276,7 @@ func TestRealProvider(t *testing.T) {
 		"aws_security_group": {
 			"read":   {"ec2.DescribeSecurityGroups"},
 			"create": {"ec2.CreateSecurityGroup", "ec2.AuthorizeSecurityGroupIngress", "ec2.RevokeSecurityGroupEgress"},
-			"delete": {"ec2.DeleteSecurityGroup", "ec2.RevokeSecurityGroupIngress[revoke_rules_on_delete]"},
+			"delete": {"ec2.DeleteSecurityGroup", "ec2.RevokeSecurityGroupIngress[revoke_rules_on_delete]~"},
 		},
 	}
 	for name, ops := range expect {
@@ -257,6 +286,20 @@ func TestRealProvider(t *testing.T) {
 			for _, w := range want {
 				if !slices.Contains(got, w) {
 					t.Errorf("%s %s: missing %s (got %v)", name, op, w, got)
+				}
+			}
+		}
+	}
+	// Calls proven conditional or interceptor-only must not reappear unconditionally.
+	for name, absent := range map[string]map[string][]string{
+		"aws_iam_role":  {"read": {"iam.ListRoleTags~"}, "create": {"iam.ListRoleTags~"}},
+		"aws_s3_bucket": {"create": {"s3.PutBucketTagging", "s3.PutBucketAcl"}},
+	} {
+		rt := find(t, r, "resource", name)
+		for op, calls := range absent {
+			for _, c := range calls {
+				if slices.Contains(callsOf(rt, op), c) {
+					t.Errorf("%s %s: unexpected %s", name, op, c)
 				}
 			}
 		}

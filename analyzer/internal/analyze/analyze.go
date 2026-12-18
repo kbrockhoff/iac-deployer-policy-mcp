@@ -69,6 +69,9 @@ type Analyzer struct {
 	// interface method calls to implementations in the interface's own package.
 	namedTypes map[string][]*types.Named
 	implCache  map[*types.Func][]*types.Func
+	// Expressions assigned to local variables (x := expr), so guards like
+	// `aclChanged := d.HasChange("acl")` ... `if aclChanged` resolve to their argument.
+	localDefs map[*types.Var]ast.Expr
 }
 
 // New indexes every function declaration in pkgs. root is the provider checkout, used
@@ -81,6 +84,7 @@ func New(root string, pkgs []*packages.Package) *Analyzer {
 		spMethods:  map[string]map[string]*types.Func{},
 		namedTypes: map[string][]*types.Named{},
 		implCache:  map[*types.Func][]*types.Func{},
+		localDefs:  map[*types.Var]ast.Expr{},
 	}
 	for _, p := range pkgs {
 		a.fset = p.Fset
@@ -109,6 +113,7 @@ func New(root string, pkgs []*packages.Package) *Analyzer {
 					continue
 				}
 				a.funcs[obj] = &funcDecl{fd, p}
+				a.indexLocalDefs(p, fd)
 				if recvName(obj) == "servicePackage" {
 					if a.spMethods[p.PkgPath] == nil {
 						a.spMethods[p.PkgPath] = map[string]*types.Func{}
@@ -119,6 +124,23 @@ func New(root string, pkgs []*packages.Package) *Analyzer {
 		}
 	}
 	return a
+}
+
+func (a *Analyzer) indexLocalDefs(p *packages.Package, fd *ast.FuncDecl) {
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		as, ok := n.(*ast.AssignStmt)
+		if !ok || as.Tok != token.DEFINE || len(as.Lhs) != len(as.Rhs) {
+			return true
+		}
+		for i, lhs := range as.Lhs {
+			if id, ok := lhs.(*ast.Ident); ok {
+				if v, ok := p.TypesInfo.Defs[id].(*types.Var); ok {
+					a.localDefs[v] = as.Rhs[i]
+				}
+			}
+		}
+		return true
+	})
 }
 
 func (a *Analyzer) indexFuncVars(p *packages.Package, gd *ast.GenDecl) {
@@ -437,28 +459,43 @@ type walk struct {
 	// tagType, when set, selects the matching case of `switch resourceType` in
 	// servicePackage tag methods.
 	tagType string
-	// visited[f] holds the conditions f was walked under; "" (unconditional) subsumes all.
-	visited map[*types.Func]map[string]bool
+	// visited[f] holds the contexts f was walked under; the unconditional,
+	// non-degraded context subsumes all others.
+	visited map[*types.Func]map[walkCtx]bool
+	// setsTagsOut records that the walk reached setTagsOut: the resource reports its
+	// own tags, so the tagging interceptor does not call ListTags.
+	setsTagsOut bool
 }
 
-func (w *walk) visitFunc(f *types.Func, cond string, chain []string) {
+// walkCtx is the context a call is reached in: the triggering argument(s), and whether
+// it is degraded (inside a loop over data or an error-handling branch), which lowers the
+// call's confidence without dropping it.
+type walkCtx struct {
+	cond     string
+	degraded bool
+}
+
+var tagsOutSetters = map[string]bool{"setTagsOut": true, "SetTagsOut": true}
+var tagsInGetters = map[string]bool{"getTagsIn": true, "GetTagsIn": true}
+
+func (w *walk) visitFunc(f *types.Func, c walkCtx, chain []string) {
 	fd := w.a.funcs[f]
 	if fd == nil {
 		return
 	}
 	seen := w.visited[f]
 	if seen == nil {
-		seen = map[string]bool{}
+		seen = map[walkCtx]bool{}
 		w.visited[f] = seen
 	}
-	if seen[""] || seen[cond] {
+	if seen[walkCtx{}] || seen[c] || (c.degraded && seen[walkCtx{cond: c.cond}]) {
 		return
 	}
-	seen[cond] = true
-	w.walkNode(fd.decl.Body, fd.pkg, cond, appendChain(chain, funcLabel(f)))
+	seen[c] = true
+	w.walkNode(fd.decl.Body, fd.pkg, c, appendChain(chain, funcLabel(f)))
 }
 
-func (w *walk) walkNode(n ast.Node, pkg *packages.Package, cond string, chain []string) {
+func (w *walk) walkNode(n ast.Node, pkg *packages.Package, c walkCtx, chain []string) {
 	if n == nil {
 		return
 	}
@@ -471,30 +508,48 @@ func (w *walk) walkNode(n ast.Node, pkg *packages.Package, cond string, chain []
 				return true
 			}
 			if s.Init != nil {
-				w.walkNode(s.Init, pkg, cond, chain)
+				w.walkNode(s.Init, pkg, c, chain)
 			}
 			for _, cc := range clauses {
 				for _, stmt := range cc.Body {
-					w.walkNode(stmt, pkg, cond, chain)
+					w.walkNode(stmt, pkg, c, chain)
 				}
 			}
 			return false
 		case *ast.IfStmt:
 			if s.Init != nil {
-				w.walkNode(s.Init, pkg, cond, chain)
+				w.walkNode(s.Init, pkg, c, chain)
 			}
-			w.walkNode(s.Cond, pkg, cond, chain)
-			inner := cond
-			if inner == "" {
-				inner = guardArgument(info, s)
+			w.walkNode(s.Cond, pkg, c, chain)
+			inner := c
+			if inner.cond == "" {
+				inner.cond = w.a.guardArgument(info, s)
+			}
+			if isErrorCheck(info, s.Cond) {
+				inner.degraded = true // error fallbacks and cleanup
 			}
 			w.walkNode(s.Body, pkg, inner, chain)
-			// Else branches stay at the outer condition: over-granting is safer than
+			// Else branches stay at the outer context: over-granting is safer than
 			// marking a default-path call as conditional.
 			if s.Else != nil {
-				w.walkNode(s.Else, pkg, cond, chain)
+				w.walkNode(s.Else, pkg, c, chain)
 			}
 			return false
+		case *ast.RangeStmt:
+			w.walkNode(s.X, pkg, c, chain)
+			// Calls per element only happen when the collection is non-empty.
+			w.walkNode(s.Body, pkg, walkCtx{cond: c.cond, degraded: true}, chain)
+			return false
+		case *ast.CallExpr:
+			// Helpers given getTagsIn(ctx) (e.g. bucketCreateTags) do nothing without tags.
+			if c.cond == "" && hasTagsInArg(info, s) {
+				tagged := walkCtx{cond: "tags", degraded: c.degraded}
+				w.walkNode(s.Fun, pkg, tagged, chain)
+				for _, arg := range s.Args {
+					w.walkNode(arg, pkg, tagged, chain)
+				}
+				return false
+			}
 		case *ast.Ident:
 			var f *types.Func
 			switch obj := info.Uses[s].(type) {
@@ -507,18 +562,80 @@ func (w *walk) walkNode(n ast.Node, pkg *packages.Package, cond string, chain []
 				return true
 			}
 			f = f.Origin()
+			if tagsOutSetters[f.Name()] {
+				w.setsTagsOut = true
+			}
 			if svc, op, ok := sdkOperation(f); ok {
 				site := fmt.Sprintf("%s via %s", w.a.position(s.Pos()), strings.Join(chain, " > "))
-				w.col.add(svc, op, cond, site, w.confidence)
+				confidence := w.confidence
+				if c.degraded {
+					confidence = confidenceMedium
+				}
+				w.col.add(svc, op, c.cond, site, confidence)
 				return true
 			}
 			for _, impl := range w.a.implementations(f) {
-				w.visitFunc(impl, cond, chain)
+				w.visitFunc(impl, c, chain)
 			}
-			w.visitFunc(f, cond, chain)
+			w.visitFunc(f, c, chain)
 		}
 		return true
 	})
+}
+
+func isBool(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Kind() == types.Bool
+}
+
+// hasTagsInArg reports whether a call passes getTagsIn(...) as an argument.
+func hasTagsInArg(info *types.Info, call *ast.CallExpr) bool {
+	for _, arg := range call.Args {
+		inner, ok := ast.Unparen(arg).(*ast.CallExpr)
+		if !ok {
+			continue
+		}
+		if f := funcOf(info, inner.Fun); f != nil && tagsInGetters[f.Name()] {
+			return true
+		}
+	}
+	return false
+}
+
+// errorCheckFuncs are provider and SDK helpers that test an error value.
+var errorCheckFuncs = map[string]bool{
+	"ErrCodeEquals": true, "ErrCodeContains": true, "ErrMessageContains": true,
+	"ErrMessageAndOrigErrContain": true, "IsA": true, "IsAErrorMessageContains": true,
+	"NotFound": true, "TimedOut": true, "Contains": true, "As": true, "Is": true,
+}
+
+// isErrorCheck reports whether an if condition tests an error: `err != nil` or an
+// error-matching helper such as tfawserr.ErrCodeEquals(err, ...) or retry.NotFound(err).
+func isErrorCheck(info *types.Info, cond ast.Expr) bool {
+	errType := types.Universe.Lookup("error").Type()
+	found := false
+	ast.Inspect(cond, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.BinaryExpr:
+			if x.Op == token.NEQ {
+				for _, side := range []ast.Expr{x.X, x.Y} {
+					if t := info.TypeOf(side); t != nil && types.Identical(t, errType) {
+						found = true
+					}
+				}
+			}
+		case *ast.CallExpr:
+			if f := funcOf(info, x.Fun); f != nil && errorCheckFuncs[f.Name()] {
+				for _, arg := range x.Args {
+					if t := info.TypeOf(arg); t != nil && types.Identical(t, errType) {
+						found = true
+					}
+				}
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 // selectTagCases returns the clauses of `switch resourceType {...}` matching w.tagType
@@ -573,10 +690,12 @@ func (a *Analyzer) analyzeResource(reg registration) ResourceType {
 	}
 
 	tagging := a.taggingEntries(reg)
-	for _, op := range []string{"create", "read", "update", "delete"} {
+	setsTagsOut := false
+	// Read first: whether it sets its own tags decides the interceptor's ListTags calls.
+	for _, op := range []string{"read", "create", "update", "delete"} {
 		col := &collector{calls: map[callKey]*Call{}}
 		for _, e := range byOp[op] {
-			w := &walk{a: a, col: col, confidence: confidenceHigh, visited: map[*types.Func]map[string]bool{}}
+			w := &walk{a: a, col: col, confidence: confidenceHigh, visited: map[*types.Func]map[walkCtx]bool{}}
 			if e.fn != nil {
 				if isSDKv2Noop(e.fn) {
 					continue
@@ -585,17 +704,23 @@ func (a *Analyzer) analyzeResource(reg registration) ResourceType {
 					rt.Unanalysed = append(rt.Unanalysed, fmt.Sprintf("%s: %s has no source", op, e.label))
 					continue
 				}
-				w.visitFunc(e.fn, "", nil)
+				w.visitFunc(e.fn, walkCtx{}, nil)
 			} else {
-				w.walkNode(e.expr, e.pkg, "", []string{e.label})
+				w.walkNode(e.expr, e.pkg, walkCtx{}, []string{e.label})
+			}
+			if op == "read" && w.setsTagsOut {
+				setsTagsOut = true
 			}
 		}
 		for _, t := range tagging[op] {
+			if t.listTags && setsTagsOut {
+				continue // the interceptor only lists tags when the resource did not
+			}
 			w := &walk{
 				a: a, col: col, confidence: confidenceMedium, tagType: reg.tagType,
-				visited: map[*types.Func]map[string]bool{},
+				visited: map[*types.Func]map[walkCtx]bool{},
 			}
-			w.visitFunc(t.fn, t.cond, []string{"tags interceptor"})
+			w.visitFunc(t.fn, walkCtx{cond: t.cond}, []string{"tags interceptor"})
 		}
 		if calls := col.result(); len(calls) > 0 {
 			rt.Operations[op] = calls
@@ -608,8 +733,9 @@ func (a *Analyzer) analyzeResource(reg registration) ResourceType {
 }
 
 type taggingEntry struct {
-	fn   *types.Func
-	cond string
+	fn       *types.Func
+	cond     string
+	listTags bool
 }
 
 // taggingEntries models the provider's transparent tagging interceptors: after create,
@@ -622,11 +748,17 @@ func (a *Analyzer) taggingEntries(reg registration) map[string][]taggingEntry {
 	out := map[string][]taggingEntry{}
 	if f := methods["ListTags"]; f != nil {
 		for _, op := range []string{"create", "read", "update"} {
-			out[op] = append(out[op], taggingEntry{f, ""})
+			out[op] = append(out[op], taggingEntry{f, "", true})
 		}
 	}
 	if f := methods["UpdateTags"]; f != nil {
-		out["update"] = append(out["update"], taggingEntry{f, "tags"})
+		out["update"] = append(out["update"], taggingEntry{f, "tags", false})
+	}
+	if f := methods["ListTags"]; f != nil {
+		// After an update whose tags_all was not known at plan time, the SDKv2 interceptor
+		// lists tags even when the resource reported its own (kept when setTagsOut skips
+		// the unconditional entries).
+		out["update"] = append(out["update"], taggingEntry{f, "tags", false})
 	}
 	return out
 }
@@ -713,13 +845,25 @@ var frameworkGuardMethods = map[string]bool{
 // guardArgument returns the Terraform argument(s) an if statement tests, comma-joined:
 // d.GetOk/HasChange/Get("arg") on SDKv2 ResourceData/ResourceDiff, or
 // model.Field.IsNull/IsUnknown/Equal on a framework model field with a tfsdk tag.
-func guardArgument(info *types.Info, s *ast.IfStmt) string {
+func (a *Analyzer) guardArgument(info *types.Info, s *ast.IfStmt) string {
 	args := map[string]bool{}
-	inspect := func(n ast.Node) {
+	var inspect func(n ast.Node, depth int)
+	inspect = func(n ast.Node, depth int) {
 		if n == nil {
 			return
 		}
 		ast.Inspect(n, func(x ast.Node) bool {
+			if id, ok := x.(*ast.Ident); ok && depth < 3 {
+				// A local boolean assigned from a guard expression (aclChanged := ...).
+				// Only boolean flags: following other locals (e.g. an input struct built
+				// from many arguments) would over-attribute the guard.
+				if v, ok := info.Uses[id].(*types.Var); ok && isBool(v.Type()) {
+					if def, ok := a.localDefs[v]; ok {
+						inspect(def, depth+1)
+					}
+				}
+				return true
+			}
 			call, ok := x.(*ast.CallExpr)
 			if !ok {
 				return true
@@ -749,8 +893,8 @@ func guardArgument(info *types.Info, s *ast.IfStmt) string {
 			return true
 		})
 	}
-	inspect(s.Init)
-	inspect(s.Cond)
+	inspect(s.Init, 0)
+	inspect(s.Cond, 0)
 	out := make([]string, 0, len(args))
 	for k := range args {
 		out = append(out, k)
