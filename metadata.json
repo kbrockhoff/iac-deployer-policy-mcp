@@ -1,0 +1,60 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01MA53Q16SCX8R369QQJJFTPCQ",
+  "strategy": "manual-commit",
+  "branch": "feat/mvp-aws",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "README.md",
+    "analyzer/internal/analyze/analyze.go",
+    "analyzer/internal/analyze/analyze_test.go",
+    "analyzer/internal/analyze/output.go",
+    "analyzer/internal/analyze/testdata/provider/internal/service/thing/service_package_gen.go",
+    "analyzer/internal/analyze/testdata/provider/internal/service/thing/thing_ephemeral.go",
+    "src/iac_deployer_policy/benchmark.py",
+    "src/iac_deployer_policy/capture.py",
+    "src/iac_deployer_policy/db/__init__.py",
+    "src/iac_deployer_policy/db/migrations/0009_ephemeral_kind.sql",
+    "src/iac_deployer_policy/db/models.py",
+    "src/iac_deployer_policy/diff.py",
+    "src/iac_deployer_policy/ingest/base.py",
+    "src/iac_deployer_policy/ingest/runner.py",
+    "src/iac_deployer_policy/ingest/terraform_schema.py",
+    "src/iac_deployer_policy/policy.py",
+    "src/iac_deployer_policy/server.py",
+    "src/iac_deployer_policy/tools.py",
+    "tests/test_ephemeral.py",
+    "tests/test_policy.py",
+    "tests/test_terraform_schema.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 28928,
+    "cache_read_tokens": 17575700,
+    "output_tokens": 21131,
+    "api_call_count": 23
+  },
+  "redaction": {
+    "replacements": 134,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 138,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

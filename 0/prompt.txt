@@ -1,0 +1,25 @@
+<task-notification>
+<task-id>b6jz3vhrt</task-id>
+<tool-use-id>toolu_014sFtPdFTKq82czKj8nnmFS</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-kbrockhoff-git-kbrockhoff-iac-deployer-policy-mcp-mvp-aws/b6c9d7f5-f319-4317-b48e-a0ed64f5e8ed/tasks/b6jz3vhrt.output</output-file>
+<status>failed</status>
+<summary>Background command "Wait for PR checks on the new commit" failed with exit code 8</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>byiosca9y</task-id>
+<tool-use-id>toolu_01CTbASHjpho6YqZawQw1zz4</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-kbrockhoff-git-kbrockhoff-iac-deployer-policy-mcp-mvp-aws/b6c9d7f5-f319-4317-b48e-a0ed64f5e8ed/tasks/byiosca9y.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for the CI run to complete" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+work on .18
+
+---
+
+commit, push, update PR
