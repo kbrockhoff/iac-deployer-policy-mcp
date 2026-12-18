@@ -110,6 +110,12 @@ AWS credentials needed): it restores the database from the latest `aws-db-*` Git
 release and, when a new hashicorp/aws release was ingested, publishes
 `aws-db-v<version>` with the gzipped database and the permission diff as release notes.
 
+Releases: `.github/workflows/release.yml` runs release-please (token
+`RELEASE_PLEASE_TOKEN`) from conventional commits on main. Merging its release PR tags
+`vX.Y.Z` (versions kept in sync in `pyproject.toml`, `__init__.py` and `uv.lock`),
+attaches the sdist/wheel and `tfsdkcalls` binaries to the GitHub release, and publishes
+to PyPI with trusted publishing (environment `pypi`).
+
 The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
 `./deppolicy.sqlite`. Downloads are cached in `--cache-dir` (default
 `~/.cache/deppolicy`). Schema changes are new numbered files in

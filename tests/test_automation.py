@@ -122,6 +122,10 @@ def test_aws_adapter_latest_version(monkeypatch):
 # -- workflow --------------------------------------------------------------------------------------
 
 
+repo_only = pytest.mark.skipif(not WORKFLOW.exists(), reason="workflows are not in the sdist")
+
+
+@repo_only
 def test_workflow_uses_valid_cli_flags():
     """Keep the workflow's deppolicy-ingest invocation in sync with the CLI."""
     workflow = yaml.safe_load(WORKFLOW.read_text())
@@ -136,6 +140,7 @@ def test_workflow_uses_valid_cli_flags():
     assert "--if-new" in script
 
 
+@repo_only
 def test_workflow_needs_no_aws_credentials():
     text = WORKFLOW.read_text()
     assert "aws-actions/configure-aws-credentials" not in text

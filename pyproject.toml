@@ -5,11 +5,32 @@ description = "MCP server returning least-privilege permissions per Terraform re
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
+authors = [{ name = "Kevin Brockhoff" }]
+keywords = ["mcp", "terraform", "iam", "aws", "least-privilege", "policy"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Security",
+    "Topic :: System :: Systems Administration",
+]
 dependencies = [
     "fastmcp>=2.10",
     "python-hcl2>=7",
     "pyyaml>=6",
 ]
+
+[project.urls]
+Homepage = "https://github.com/kbrockhoff/iac-deployer-policy-mcp"
+Repository = "https://github.com/kbrockhoff/iac-deployer-policy-mcp"
+Issues = "https://github.com/kbrockhoff/iac-deployer-policy-mcp/issues"
+Changelog = "https://github.com/kbrockhoff/iac-deployer-policy-mcp/blob/main/CHANGELOG.md"
 
 [project.scripts]
 deppolicy-mcp = "iac_deployer_policy.server:main"
@@ -33,6 +54,20 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/iac_deployer_policy"]
+
+[tool.hatch.build.targets.sdist]
+# Explicit allow-list: keep issue tracker data and agent/editor config out of PyPI.
+include = [
+    "/src",
+    "/tests",
+    "/fixtures",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE",
+    "/intent.md",
+    "/pyproject.toml",
+    "/uv.lock",
+]
 
 [tool.ruff]
 line-length = 100

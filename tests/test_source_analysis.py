@@ -143,6 +143,9 @@ def test_existing_checkout_reused(fake_tools, tmp_path):
     assert [c[0] for c in fake_tools] == ["/opt/tfsdkcalls"]
 
 
+@pytest.mark.skipif(
+    not (sa._ANALYZER_DIR / "go.mod").exists(), reason="analyzer/ is not in the sdist"
+)
 def test_analyzer_command_from_source_tree(monkeypatch):
     monkeypatch.delenv(sa.ANALYZER_ENV_VAR, raising=False)
     monkeypatch.setattr(sa.shutil, "which", lambda name: "/usr/bin/go")
