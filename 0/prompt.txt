@@ -1,0 +1,23 @@
+<task-notification>
+<task-id>bfa1x3zeb</task-id>
+<tool-use-id>toolu_01GqkzvRvmG1tRSybnVzi3Ae</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-kbrockhoff-git-kbrockhoff-iac-deployer-policy-mcp-mvp-aws/b6c9d7f5-f319-4317-b48e-a0ed64f5e8ed/tasks/bfa1x3zeb.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for PR checks on the new commit" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+if somebody installs from pypi, how do the go binaries get downloaded also
+
+---
+
+create beads for fetch-db and option A
+
+---
+
+work on .24
+
+---
+
+commit, push, update PR
