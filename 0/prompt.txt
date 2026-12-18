@@ -1,0 +1,9 @@
+how do I configure the mcp server for various coding agents
+
+---
+
+create bd issue and add to readme
+
+---
+
+commit and push
