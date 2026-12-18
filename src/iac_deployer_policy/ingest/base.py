@@ -187,6 +187,10 @@ class ProviderAdapter(Protocol):
         """The cloud action catalog the provider's permissions refer to."""
         ...
 
+    def latest_version(self) -> Version:
+        """The provider's current release, cheaply (without building a snapshot)."""
+        ...
+
     def snapshot(self) -> Snapshot:
         """Describe the provider's current release (including its catalog)."""
         ...

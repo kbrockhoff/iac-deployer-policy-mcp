@@ -70,6 +70,11 @@ go run ./cmd/tfsdkcalls -dir <provider-checkout> -version 6.75.0 -git-ref v6.75.
 TFSDKCALLS_PROVIDER_DIR=<provider-checkout> go test -run TestRealProvider ./internal/analyze
 ```
 
+`.github/workflows/ingest-aws.yml` runs `deppolicy-ingest run aws --if-new` daily (no
+AWS credentials needed): it restores the database from the latest `aws-db-*` GitHub
+release and, when a new hashicorp/aws release was ingested, publishes
+`aws-db-v<version>` with the gzipped database and the permission diff as release notes.
+
 The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
 `./deppolicy.sqlite`. Downloads are cached in `--cache-dir` (default
 `~/.cache/deppolicy`). Schema changes are new numbered files in

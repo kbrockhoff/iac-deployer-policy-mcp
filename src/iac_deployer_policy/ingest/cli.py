@@ -61,6 +61,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Analyzer output (tfsdkcalls JSON) to use instead of running the analyzer.",
     )
     run.add_argument(
+        "--if-new",
+        action="store_true",
+        help="Do nothing if the provider's current release is already ingested.",
+    )
+    run.add_argument(
+        "--status-out",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help="Write a JSON status (ingested, version, previous_version, changed) for automation.",
+    )
+    run.add_argument(
         "--diff-out",
         type=Path,
         default=None,
@@ -267,11 +279,26 @@ def main(argv: list[str] | None = None) -> int:
         sdk_calls_file=args.sdk_calls,
     )
     try:
+        status: dict[str, object] = {"provider": args.provider, "ingested": False}
+        previous = store.latest_version(args.provider)
+        status["previous_version"] = str(previous) if previous else None
         if args.catalog_only:
             output = format_catalog_result(ingest_catalog(store, adapter))
+        elif args.if_new and previous is not None and adapter.latest_version() == previous:
+            output = f"{args.provider} {previous} is already ingested; nothing to do"
+            status.update({"version": str(previous), "changed": False})
         else:
             result = ingest(store, adapter)
             output = format_result(result)
+            diff = result.permission_diff
+            status.update(
+                {
+                    "ingested": True,
+                    "version": str(result.version),
+                    "changed": result.changed,
+                    "permission_changes": diff["summary"] if diff else None,
+                }
+            )
             if args.diff_out and result.permission_diff is not None:
                 from iac_deployer_policy.diff import to_markdown
 
@@ -286,6 +313,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     finally:
         store.close()
+    if args.status_out:
+        args.status_out.write_text(json.dumps(status, indent=1, sort_keys=True) + "\n")
     print(output)
     return 0
 

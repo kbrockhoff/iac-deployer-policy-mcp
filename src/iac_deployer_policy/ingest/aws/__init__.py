@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from iac_deployer_policy.db import Version
 from iac_deployer_policy.ingest.aws.rules import expand_rules, load_rules
 from iac_deployer_policy.ingest.aws.sdk_packages import GO_PACKAGE_CLIENT_OVERRIDES
 from iac_deployer_policy.ingest.aws.service_reference import load_catalog
@@ -37,6 +38,9 @@ class AwsAdapter:
                 ),
             )
         return self._catalog
+
+    def latest_version(self) -> Version:
+        return latest_release(self.source).version
 
     def snapshot(self) -> Snapshot:
         """The latest hashicorp/aws release: catalog, resource types, the SDK calls each
