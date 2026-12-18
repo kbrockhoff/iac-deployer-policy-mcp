@@ -241,3 +241,49 @@ def _argument(store: PermissionStore, provider: str, name: str, kind: str, path:
     flags = ["block" if row[0] else "attribute"]
     flags += [flag for flag, on in zip(names, row[1:], strict=True) if on]
     return {"argument": path, "schema": flags}
+
+
+def diff_provider_versions(
+    store: PermissionStore,
+    from_version: str | None = None,
+    to_version: str | None = None,
+    *,
+    provider: str = "aws",
+    resource_types: list[str] | None = None,
+    markdown: bool = False,
+) -> dict[str, Any]:
+    """Permission changes between two ingested releases (default: the latest release
+    versus the one ingested before it)."""
+    from iac_deployer_policy.diff import diff_versions, to_markdown
+
+    providers = {p.name: p for p in store.list_providers()}
+    if provider not in providers:
+        known = ", ".join(sorted(providers)) or "none ingested"
+        raise ToolInputError(f"unknown provider {provider!r} (available: {known})")
+    versions = list(providers[provider].versions)
+
+    def resolve(text: str) -> Version:
+        try:
+            version = Version.parse(text)
+        except ValueError as exc:
+            raise ToolInputError(str(exc)) from None
+        if version not in versions:
+            listed = ", ".join(str(v) for v in versions)
+            raise ToolInputError(f"{provider} {version} has not been ingested (have: {listed})")
+        return version
+
+    new = resolve(to_version) if to_version else versions[-1]
+    if from_version:
+        old = resolve(from_version)
+    else:
+        earlier = [v for v in versions if v < new]
+        if not earlier:
+            raise ToolInputError(
+                f"no {provider} release was ingested before {new}; pass from_version "
+                f"(ingested: {', '.join(str(v) for v in versions)})"
+            )
+        old = earlier[-1]
+    result = diff_versions(store, old, new, provider=provider, resource_types=resource_types)
+    if markdown:
+        result["markdown"] = to_markdown(result)
+    return result

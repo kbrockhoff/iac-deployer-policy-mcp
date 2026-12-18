@@ -154,3 +154,58 @@ def test_cli_run_diff_out(tmp_path, monkeypatch, capsys):
     assert cli.main(["run", "aws", "--db", str(db), "--diff-out", str(out)]) == 0
     assert "vs 6.0.0: 3 types with permission changes" in capsys.readouterr().out
     assert out.read_text().startswith("# aws 6.0.0 → 6.1.0")
+
+
+# -- MCP tool (deppolicy-acr.14) -----------------------------------------------------------------
+
+
+@pytest.fixture
+def ro_two_releases(two_releases):
+    store = PermissionStore(connect(two_releases, read_only=True))
+    yield store
+    store.close()
+
+
+def test_tool_defaults_to_latest_vs_previous(ro_two_releases):
+    from test_server import call
+
+    result = call(ro_two_releases, "diff_provider_versions").structured_content
+    assert (result["from_version"], result["to_version"]) == ("6.0.0", "6.1.0")
+    role = next(c for c in result["changes"] if c["resource_type"] == "aws_iam_role")
+    assert role["added"] == [{"action": "iam:PassRole", "operation": "read"}]
+    assert role["removed"] == [{"action": "iam:GetRole", "operation": "read"}]
+    assert result["resource_types_added"] == ["aws_new_thing"]
+    assert "markdown" not in result
+
+
+def test_tool_explicit_versions_filter_and_markdown(ro_two_releases):
+    from test_server import call
+
+    result = call(
+        ro_two_releases,
+        "diff_provider_versions",
+        from_version="6.1.0",
+        to_version="6.0.0",
+        resource_types=["aws_iam_role"],
+        markdown=True,
+    ).structured_content
+    [role] = result["changes"]
+    assert role["added"] == [{"action": "iam:GetRole", "operation": "read"}]
+    assert result["markdown"].startswith("# aws 6.1.0 → 6.0.0")
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"from_version": "5.0.0"}, "has not been ingested"),
+        ({"to_version": "6.1"}, "expected X.Y.Z"),
+        ({"to_version": "6.0.0"}, "no aws release was ingested before 6.0.0"),
+        ({"provider": "google"}, "unknown provider"),
+    ],
+)
+def test_tool_errors(ro_two_releases, arguments, message):
+    from fastmcp.exceptions import ToolError
+    from test_server import call
+
+    with pytest.raises(ToolError, match=message):
+        call(ro_two_releases, "diff_provider_versions", **arguments)

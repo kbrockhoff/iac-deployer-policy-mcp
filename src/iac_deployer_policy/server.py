@@ -125,6 +125,44 @@ def create_server(store: PermissionStore) -> FastMCP:
             raise ToolError(str(exc)) from None
 
     @mcp.tool(annotations=read_only)
+    def diff_provider_versions(
+        from_version: Annotated[
+            str | None,
+            Field(description="Older release; default: the release ingested before to_version."),
+        ] = None,
+        to_version: Annotated[
+            str | None, Field(description="Newer release; default: the latest ingested.")
+        ] = None,
+        resource_types: Annotated[
+            list[str] | None,
+            Field(description="Limit to these resource types ('data.' for data sources)."),
+        ] = None,
+        markdown: Annotated[
+            bool, Field(description="Also return a Markdown report for review.")
+        ] = False,
+        provider: ProviderArg = "aws",
+    ) -> dict[str, Any]:
+        """How a deployer's required permissions change between two provider releases.
+
+        Per resource type: actions added and removed (with the operation and the arguments
+        that trigger conditional ones), actions whose condition changed (e.g. from 'when
+        tags set' to 'always'), and resource types added or removed. Use before upgrading
+        the provider to see which deployer policies need updating. The AWS action catalog
+        is held constant, so only provider changes are reported.
+        """
+        try:
+            return tools.diff_provider_versions(
+                store,
+                from_version,
+                to_version,
+                provider=provider,
+                resource_types=resource_types,
+                markdown=markdown,
+            )
+        except tools.ToolInputError as exc:
+            raise ToolError(str(exc)) from None
+
+    @mcp.tool(annotations=read_only)
     def generate_policy(
         resource_types: Annotated[
             list[str] | None,
