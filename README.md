@@ -47,24 +47,78 @@ the current `hashicorp/aws` provider), verifies its SHA-256 and replaces the loc
 database only when a newer provider release is available. The database path defaults to
 `$DEPPOLICY_DB`, then `./deppolicy.sqlite`.
 
-Register the server with an MCP client, for example Claude Code:
+Then register the server with your coding agent (see below).
+
+## MCP client configuration
+
+`deppolicy-mcp` is a stdio server that needs no network access or credentials. Every
+client launches the same command:
 
 ```bash
-claude mcp add deppolicy -- deppolicy-mcp --db /absolute/path/to/deppolicy.sqlite
+deppolicy-mcp --db /absolute/path/to/deppolicy.sqlite
 ```
 
-or in a JSON client configuration:
+- Always give the database as an absolute path. You can also set it through
+  `DEPPOLICY_DB` in the server's `env` instead of `--db`.
+- Desktop and IDE apps often do not inherit your shell's `PATH`: use the binary's
+  absolute path (`which deppolicy-mcp`, usually `~/.local/bin/deppolicy-mcp` after
+  `uv tool install`).
+- To run without installing, use `uvx` as the command (absolute path in GUI apps) with
+  args `["--from", "iac-deployer-policy-mcp", "deppolicy-mcp", "--db", "..."]`.
+
+Most clients share the `mcpServers` JSON format:
 
 ```json
 {
   "mcpServers": {
     "deppolicy": {
-      "command": "deppolicy-mcp",
+      "command": "/Users/you/.local/bin/deppolicy-mcp",
       "args": ["--db", "/absolute/path/to/deppolicy.sqlite"]
     }
   }
 }
 ```
+
+| Client | Where to configure |
+|---|---|
+| Claude Code | `claude mcp add deppolicy --scope user -- deppolicy-mcp --db /absolute/path/to/deppolicy.sqlite`, or `mcpServers` in `.mcp.json` at the repo root to share with a project |
+| Claude Desktop | `mcpServers` in `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or `%APPDATA%\Claude\claude_desktop_config.json` (Windows); restart the app |
+| Cursor | `mcpServers` in `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (project) |
+| Windsurf | `mcpServers` in `~/.codeium/windsurf/mcp_config.json` (newer versions: Cascade → MCP → open the config file) |
+| Gemini CLI | `mcpServers` in `~/.gemini/settings.json` (user) or `.gemini/settings.json` (project) |
+| Cline / Roo Code | MCP Servers → Configure → `mcpServers` in `cline_mcp_settings.json` |
+| VS Code (Copilot) | `.vscode/mcp.json`, top-level key `servers` (see below) |
+| OpenAI Codex CLI | `codex mcp add` or `~/.codex/config.toml` (see below) |
+
+VS Code uses `servers` instead of `mcpServers`:
+
+```json
+{
+  "servers": {
+    "deppolicy": {
+      "type": "stdio",
+      "command": "/Users/you/.local/bin/deppolicy-mcp",
+      "args": ["--db", "/absolute/path/to/deppolicy.sqlite"]
+    }
+  }
+}
+```
+
+Codex CLI uses TOML (the CLI and IDE extension share `~/.codex/config.toml`):
+
+```bash
+codex mcp add deppolicy -- deppolicy-mcp --db /absolute/path/to/deppolicy.sqlite
+```
+
+```toml
+[mcp_servers.deppolicy]
+command = "deppolicy-mcp"
+args = ["--db", "/absolute/path/to/deppolicy.sqlite"]
+```
+
+To check the setup, ask the agent to call `list_providers`: it should list the AWS
+provider release in your database. An empty result means the database is empty or the
+path is wrong.
 
 ## Tools
 
