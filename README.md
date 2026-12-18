@@ -7,10 +7,37 @@ Terraform resource for the plan, apply, destroy cycle. Includes database
 population ingest utility per terraform provider to keep the database
 up-to-date.
 
+## Installation
+
+Requires Python 3.12+. Install the CLI tools (`deppolicy-mcp`, `deppolicy-ingest`) with
+[uv](https://docs.astral.sh/uv/):
+
+```bash
+uv tool install iac-deployer-policy-mcp
+uv tool install 'iac-deployer-policy-mcp[benchmark]'   # with the integration benchmark extra (boto3)
+uv tool upgrade iac-deployer-policy-mcp                # upgrade later
+```
+
+Or run without installing:
+
+```bash
+uvx --from iac-deployer-policy-mcp deppolicy-mcp --db /absolute/path/to/deppolicy.sqlite
+```
+
+From a local checkout, either install the tools in editable mode or set up a
+development environment:
+
+```bash
+uv tool install --editable .   # tools on PATH, tracking local source changes
+uv sync                        # project venv with dev dependencies; run via `uv run deppolicy-mcp`
+```
+
+`pip install iac-deployer-policy-mcp` works as well.
+
 ## Quick start
 
 ```bash
-pip install iac-deployer-policy-mcp      # or: uv tool install iac-deployer-policy-mcp
+uv tool install iac-deployer-policy-mcp  # or: pip install iac-deployer-policy-mcp
 deppolicy-ingest fetch-db                # download the latest published AWS database
 deppolicy-mcp --db deppolicy.sqlite      # local MCP server over stdio
 ```
@@ -57,11 +84,61 @@ phase that opens them), `list.aws_instance` for list resources used by `terrafor
 `terraform show -json` plans omit ephemeral resources and do not cover actions or list
 resources, so pass the configuration as `hcl` too when generating a policy from a plan.
 
-## Building the database yourself
+## Getting a local database
 
-`deppolicy-ingest run aws` builds the database from public sources (the AWS Service
-Authorization Reference, the provider schema via Terraform, and the provider's Go
-source via the repository's Go analyzer). It needs Terraform, git and Go (or a
-`tfsdkcalls` binary from a GitHub release in `$DEPPOLICY_ANALYZER`); see
-[CLAUDE.md](https://github.com/kbrockhoff/iac-deployer-policy-mcp/blob/main/CLAUDE.md)
+The database holds the permissions for every resource, data source, ephemeral resource,
+list resource and action in the current `hashicorp/aws` provider release. From a source
+checkout, prefix the commands below with `uv run`.
+
+### Download the prebuilt database (quickest)
+
+A daily workflow builds the database and publishes it as an `aws-db-v<provider version>`
+GitHub release. No AWS credentials are needed:
+
+```bash
+deppolicy-ingest fetch-db --db ./deppolicy.sqlite
+deppolicy-ingest fetch-db --version 6.75.0   # a specific provider release
+deppolicy-ingest fetch-db --force            # replace even if that release is already present
+```
+
+### Build it yourself from source
+
+Requires Terraform, git and Go on `PATH` (Go is not needed when `$DEPPOLICY_ANALYZER`
+points at a `tfsdkcalls` binary from a GitHub release):
+
+```bash
+deppolicy-ingest init-db --db ./deppolicy.sqlite
+deppolicy-ingest run aws --db ./deppolicy.sqlite
+```
+
+`run aws`:
+
+1. Loads the AWS Service Authorization Reference (the IAM action catalog).
+2. Gets the provider schema through Terraform (every resource, data source, ephemeral
+   resource, list resource and action).
+3. Checks out `terraform-provider-aws` at the matching tag and runs the Go analyzer
+   (`tfsdkcalls`) to extract the SDK calls each resource makes.
+4. Writes it all to the database, including the cross-service rules from
+   `src/iac_deployer_policy/ingest/aws/rules.yaml`.
+
+Downloads and the provider checkout are cached in `~/.cache/deppolicy` (`--cache-dir`),
+so later runs are faster. `run aws` always ingests the provider's current release; use
+`fetch-db --version` for an older one.
+
+Useful options:
+
+```bash
+deppolicy-ingest run aws --if-new                 # skip if the current release is already ingested
+deppolicy-ingest run aws --diff-out changes.md    # write the permission diff vs. the previous release
+deppolicy-ingest run aws --sdk-calls calls.json   # use existing analyzer output instead of running it
+```
+
+To produce analyzer output separately:
+
+```bash
+cd analyzer
+go run ./cmd/tfsdkcalls -dir <provider-checkout> -version 6.75.0 -git-ref v6.75.0 -out calls.json
+```
+
+See [CLAUDE.md](https://github.com/kbrockhoff/iac-deployer-policy-mcp/blob/main/CLAUDE.md)
 for the development workflow.
