@@ -577,15 +577,16 @@ class PermissionStore:
         version: Version | None = None,
         summary: str | None = None,
         error: str | None = None,
+        report: str | None = None,
     ) -> None:
         """Record the outcome of an ingest and commit immediately."""
         with self.conn:
             self.conn.execute(
                 """UPDATE ingest_runs SET status = ?, version = coalesce(?, version),
-                     summary = ?, error = ?,
+                     summary = ?, error = ?, report = ?,
                      finished_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
                    WHERE id = ?""",
-                (status, str(version) if version else None, summary, error, run_id),
+                (status, str(version) if version else None, summary, error, report, run_id),
             )
 
     def _resource_type_at(

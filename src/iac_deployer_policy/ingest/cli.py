@@ -61,6 +61,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Analyzer output (tfsdkcalls JSON) to use instead of running the analyzer.",
     )
     run.add_argument(
+        "--diff-out",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help="Write the permission diff versus the previous release (.md for Markdown, "
+        "otherwise JSON).",
+    )
+    run.add_argument(
         "--catalog-only",
         action="store_true",
         help="Only ingest the cloud action catalog, not a provider release.",
@@ -99,6 +107,22 @@ def build_parser() -> argparse.ArgumentParser:
     _add_db_arg(caplog)
     caplog.add_argument("--write", action="store_true", help="Record observed calls as empirical.")
     caplog.add_argument("--label", default=None, help="Provenance label for --write.")
+    diff = commands.add_parser(
+        "diff", help="Permission changes between two ingested provider releases."
+    )
+    diff.add_argument("old", help="Older release, e.g. 6.74.0.")
+    diff.add_argument("new", nargs="?", default=None, help="Newer release (default: latest).")
+    diff.add_argument("--provider", default="aws")
+    diff.add_argument(
+        "--resource-type",
+        action="append",
+        default=None,
+        dest="resource_types",
+        help="Limit to resource types (repeatable; 'data.' prefix for data sources).",
+    )
+    diff.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    _add_db_arg(diff)
+
     bench = commands.add_parser(
         "benchmark",
         help="Prove generated policies: apply and destroy fixtures as a temporary IAM role "
@@ -113,6 +137,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="AWS region (default: $AWS_REGION or $AWS_DEFAULT_REGION).",
     )
     return parser
+
+
+def _diff_main(args: argparse.Namespace, db_path: Path) -> int:
+    from iac_deployer_policy import diff as permdiff
+
+    store = PermissionStore(connect(db_path, read_only=True))
+    try:
+        old = Version.parse(args.old)
+        new = Version.parse(args.new) if args.new else store.latest_version(args.provider)
+        if new is None:
+            raise LookupError(f"no {args.provider} releases ingested")
+        known = {v for p in store.list_providers() if p.name == args.provider for v in p.versions}
+        for v in (old, new):
+            if v not in known:
+                raise LookupError(f"{args.provider} {v} has not been ingested")
+        result = permdiff.diff_versions(
+            store, old, new, provider=args.provider, resource_types=args.resource_types
+        )
+    except (ValueError, LookupError) as exc:
+        print(f"deppolicy-ingest: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        store.close()
+    if args.format == "json":
+        print(json.dumps(result, indent=1, sort_keys=True))
+    else:
+        print(permdiff.to_markdown(result))
+    return 0
 
 
 def _benchmark_main(args: argparse.Namespace, db_path: Path) -> int:
@@ -201,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
         return _capture_main(args, db_path)
     if args.command == "benchmark":
         return _benchmark_main(args, db_path)
+    if args.command == "diff":
+        return _diff_main(args, db_path)
     if args.command == "init-db":
         version = init_db(db_path)
         print(f"{db_path}: schema version {version}")
@@ -216,7 +270,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.catalog_only:
             output = format_catalog_result(ingest_catalog(store, adapter))
         else:
-            output = format_result(ingest(store, adapter))
+            result = ingest(store, adapter)
+            output = format_result(result)
+            if args.diff_out and result.permission_diff is not None:
+                from iac_deployer_policy.diff import to_markdown
+
+                text = (
+                    to_markdown(result.permission_diff)
+                    if args.diff_out.suffix == ".md"
+                    else json.dumps(result.permission_diff, indent=1, sort_keys=True)
+                )
+                args.diff_out.write_text(text + "\n", "utf-8")
     except RuntimeError as exc:  # IngestError, NotImplementedError, fetch errors
         print(f"deppolicy-ingest: {exc}", file=sys.stderr)
         return 1
@@ -252,6 +316,15 @@ def format_result(result: IngestResult) -> str:
         f"  unmapped SDK calls:     {len(result.unmapped_calls)}",
         f"  warnings:               {len(result.warnings)}",
     ]
+    if result.permission_diff is not None:
+        d = result.permission_diff["summary"]
+        lines.append(
+            f"  vs {result.permission_diff['from_version']}: "
+            f"{d['resource_types_changed']} types with permission changes "
+            f"(+{d['permissions_added']} -{d['permissions_removed']} "
+            f"~{d['permissions_changed']}), types +{d['resource_types_added']} "
+            f"-{d['resource_types_removed']}"
+        )
     lines += [f"  unmapped: {c}" for c in result.unmapped_calls]
     lines += [f"  warning: {w}" for w in result.warnings]
     return "\n".join(lines)

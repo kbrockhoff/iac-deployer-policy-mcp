@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 
 from iac_deployer_policy.db import PermissionStore, Version
+from iac_deployer_policy.diff import diff_versions
 from iac_deployer_policy.ingest.base import (
     Catalog,
     PermissionSpec,
@@ -31,6 +32,9 @@ class IngestResult:
     sdk_calls_added: list[str] = field(default_factory=list)
     sdk_calls_removed: list[str] = field(default_factory=list)
     unmapped_calls: list[str] = field(default_factory=list)
+    permission_diff: dict | None = None
+    """Permission changes versus the release ingested before this run (None for the
+    first release; empty when re-ingesting the same release)."""
     """'package.Operation' SDK calls in this release that resolve to no IAM action."""
     warnings: list[str] = field(default_factory=list)
 
@@ -50,7 +54,11 @@ class IngestResult:
     def summary(self) -> dict[str, object]:
         data = asdict(self)
         data["version"] = str(self.version)
-        return {k: len(v) if isinstance(v, list) else v for k, v in data.items()}
+        diff = data.pop("permission_diff")
+        out = {k: len(v) if isinstance(v, list) else v for k, v in data.items()}
+        if diff is not None:
+            out["permission_diff"] = diff["summary"]
+        return out
 
 
 @dataclass
@@ -185,13 +193,22 @@ def ingest(store: PermissionStore, adapter: ProviderAdapter) -> IngestResult:
         snapshot = adapter.snapshot()
         version = snapshot.release.version
         _check(snapshot)
+        previous = store.latest_version(adapter.name)
         with store.transaction():
             result = _apply(store, adapter, snapshot)
+            if previous is not None:
+                result.permission_diff = diff_versions(
+                    store, previous, version, provider=adapter.name
+                )
     except Exception as exc:
         store.finish_run(run_id, status="failed", version=version, error=f"{exc}")
         raise
     store.finish_run(
-        run_id, status="succeeded", version=version, summary=json.dumps(result.summary())
+        run_id,
+        status="succeeded",
+        version=version,
+        summary=json.dumps(result.summary()),
+        report=json.dumps(result.permission_diff) if result.permission_diff else None,
     )
     return result
 

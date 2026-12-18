@@ -37,6 +37,8 @@ uv run deppolicy-mcp --help     # MCP server (stdio)
 uv run deppolicy-ingest init-db # Create/migrate the SQLite schema
 uv run deppolicy-ingest run aws # Ingest the current AWS provider release (runs the Go analyzer)
 uv run deppolicy-ingest run aws --sdk-calls calls.json  # ...using existing analyzer output
+uv run deppolicy-ingest run aws --diff-out changes.md  # ...and write the permission diff
+uv run deppolicy-ingest diff 6.74.0 [6.75.0] [--format json]  # diff two ingested releases
 uv run deppolicy-ingest run aws --catalog-only  # AWS action catalog only
 ```
 
