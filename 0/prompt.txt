@@ -1,0 +1,19 @@
+open a PR for feat/mvp-aws
+
+---
+
+<task-notification>
+<task-id>b5korp0d5</task-id>
+<tool-use-id>toolu_01PVdQKZknYQU7i9c45Bhnqa</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-kbrockhoff-git-kbrockhoff-iac-deployer-policy-mcp-mvp-aws/b6c9d7f5-f319-4317-b48e-a0ed64f5e8ed/tasks/b5korp0d5.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for PR checks to finish" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+work on .23
+
+---
+
+commit, push, update PR
