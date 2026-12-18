@@ -1,0 +1,21 @@
+what is uv command to install this
+
+---
+
+add the uv install instructions to the README and create bd task to record work
+
+---
+
+how do I get a local database with all resources from terraform-provider-aws populated in it
+
+---
+
+update bd issue and add all this to readme
+
+---
+
+when I ran this I got: deppolicy-ingest: cannot download https://api.github.com/repos/kbrockhoff/iac-deployer-policy-mcp/releases?per_page=100: HTTP Error 401: Unauthorized
+
+---
+
+commit this and push
