@@ -1,0 +1,19 @@
+<task-notification>
+<task-id>b0fdl3myu</task-id>
+<tool-use-id>toolu_01KaZABeGSVwM6hYTA6nJ4FR</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-kbrockhoff-git-kbrockhoff-iac-deployer-policy-mcp-mvp-aws/b6c9d7f5-f319-4317-b48e-a0ed64f5e8ed/tasks/b0fdl3myu.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for the CI run on the new commit" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+work on .21
+
+---
+
+run the benchmark, then commit, push, update PR
+
+---
+
+work on .26
