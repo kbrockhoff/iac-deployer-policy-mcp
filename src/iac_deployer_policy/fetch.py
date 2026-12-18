@@ -13,6 +13,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,15 +46,34 @@ class FetchResult:
 
 def _get(url: str, *, api: bool) -> bytes:
     headers = {"User-Agent": USER_AGENT}
+    token = None
     if api:
         headers["Accept"] = "application/vnd.github+json"
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
         if token:  # only ever sent to api.github.com, not to asset download hosts
             headers["Authorization"] = f"Bearer {token}"
+    try:
+        return _open(url, headers)
+    except urllib.error.HTTPError as exc:
+        if not (token and exc.code == 401):
+            raise FetchError(f"cannot download {url}: {exc}") from exc
+    # An expired or invalid token is rejected even for public repositories: retry anonymously.
+    del headers["Authorization"]
+    try:
+        return _open(url, headers)
+    except OSError as exc:
+        raise FetchError(
+            f"cannot download {url}: {exc} (GITHUB_TOKEN/GH_TOKEN was rejected as invalid)"
+        ) from exc
+
+
+def _open(url: str, headers: dict[str, str]) -> bytes:
     request = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=_TIMEOUT_S) as response:
             return response.read()
+    except urllib.error.HTTPError:
+        raise
     except OSError as exc:
         raise FetchError(f"cannot download {url}: {exc}") from exc
 
