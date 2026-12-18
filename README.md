@@ -6,3 +6,55 @@ MCP server backed by a database with fine-grained permissions needed per
 Terraform resource for the plan, apply, destroy cycle. Includes database
 population ingest utility per terraform provider to keep the database
 up-to-date.
+
+## Quick start
+
+```bash
+pip install iac-deployer-policy-mcp      # or: uv tool install iac-deployer-policy-mcp
+deppolicy-ingest fetch-db                # download the latest published AWS database
+deppolicy-mcp --db deppolicy.sqlite      # local MCP server over stdio
+```
+
+`fetch-db` downloads the newest `aws-db-v<provider version>` release (built daily from
+the current `hashicorp/aws` provider), verifies its SHA-256 and replaces the local
+database only when a newer provider release is available. The database path defaults to
+`$DEPPOLICY_DB`, then `./deppolicy.sqlite`.
+
+Register the server with an MCP client, for example Claude Code:
+
+```bash
+claude mcp add deppolicy -- deppolicy-mcp --db /absolute/path/to/deppolicy.sqlite
+```
+
+or in a JSON client configuration:
+
+```json
+{
+  "mcpServers": {
+    "deppolicy": {
+      "command": "deppolicy-mcp",
+      "args": ["--db", "/absolute/path/to/deppolicy.sqlite"]
+    }
+  }
+}
+```
+
+## Tools
+
+| Tool | Purpose |
+|---|---|
+| `list_providers` | Providers and releases in the database |
+| `get_resource_permissions` | IAM actions a resource type needs for plan, apply or destroy |
+| `explain_permission` | Why an action is needed: arguments, SDK calls with source locations, provenance |
+| `generate_policy` | Least-privilege deployer policy from resource types, a `terraform show -json` plan or HCL |
+| `check_policy_coverage` | Missing, denied, over-scoped and excess permissions in an existing policy |
+| `diff_provider_versions` | Permission changes between two provider releases |
+
+## Building the database yourself
+
+`deppolicy-ingest run aws` builds the database from public sources (the AWS Service
+Authorization Reference, the provider schema via Terraform, and the provider's Go
+source via the repository's Go analyzer). It needs Terraform, git and Go (or a
+`tfsdkcalls` binary from a GitHub release in `$DEPPOLICY_ANALYZER`); see
+[CLAUDE.md](https://github.com/kbrockhoff/iac-deployer-policy-mcp/blob/main/CLAUDE.md)
+for the development workflow.

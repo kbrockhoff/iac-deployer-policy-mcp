@@ -79,6 +79,7 @@ jobs:
           version=$(jq -r '.version' work/status.json)
           previous=$(jq -r '.previous_version // "none"' work/status.json)
           gzip -9 --keep work/deppolicy.sqlite
+          (cd work && sha256sum deppolicy.sqlite.gz > deppolicy.sqlite.gz.sha256)
           notes=work/release-notes.md
           {
             echo "Permissions database for hashicorp/aws ${version}."
@@ -93,7 +94,7 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             tag="${tag}-$(date -u +%Y%m%d%H%M)"
           fi
-          assets=(work/deppolicy.sqlite.gz work/status.json)
+          assets=(work/deppolicy.sqlite.gz work/deppolicy.sqlite.gz.sha256 work/status.json)
           [ -f work/permission-diff.md ] && assets+=(work/permission-diff.md)
           gh release create "$tag" "${assets[@]}" \
             --title "AWS permissions database ${version}" \

@@ -35,6 +35,7 @@ uv run ruff format --check   # Format check (drop --check to fix)
 uv run pytest                # Tests
 uv run deppolicy-mcp --help     # MCP server (stdio)
 uv run deppolicy-ingest init-db # Create/migrate the SQLite schema
+uv run deppolicy-ingest fetch-db  # Download the latest published database instead of ingesting
 uv run deppolicy-ingest run aws # Ingest the current AWS provider release (runs the Go analyzer)
 uv run deppolicy-ingest run aws --sdk-calls calls.json  # ...using existing analyzer output
 uv run deppolicy-ingest run aws --diff-out changes.md  # ...and write the permission diff

@@ -25,7 +25,7 @@ def test_init_db_is_idempotent(tmp_path):
 
 
 def test_connect_missing_db(tmp_path):
-    with pytest.raises(SchemaVersionError, match="init-db"):
+    with pytest.raises(SchemaVersionError, match="fetch-db"):
         connect(tmp_path / "missing.sqlite")
 
 

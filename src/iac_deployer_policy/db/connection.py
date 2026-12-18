@@ -88,7 +88,8 @@ def connect(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
     """
     if not path.exists():
         raise SchemaVersionError(
-            f"database not found: {path} (create it with 'deppolicy-ingest init-db')"
+            f"database not found: {path} (download the published one with "
+            "'deppolicy-ingest fetch-db', or build it with 'deppolicy-ingest run aws')"
         )
     if read_only:
         conn = sqlite3.connect(

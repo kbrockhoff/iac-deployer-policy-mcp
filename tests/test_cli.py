@@ -51,7 +51,7 @@ def test_init_db_command_creates_schema(tmp_path, capsys):
 
 def test_server_exits_when_db_missing(tmp_path, capsys):
     assert server.main(["--db", str(tmp_path / "missing.sqlite")]) == 1
-    assert "init-db" in capsys.readouterr().err
+    assert "fetch-db" in capsys.readouterr().err
 
 
 async def _list_tools(mcp):

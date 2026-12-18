@@ -119,6 +119,32 @@ def build_parser() -> argparse.ArgumentParser:
     _add_db_arg(caplog)
     caplog.add_argument("--write", action="store_true", help="Record observed calls as empirical.")
     caplog.add_argument("--label", default=None, help="Provenance label for --write.")
+    fetch = commands.add_parser(
+        "fetch-db",
+        help="Download the latest published permissions database (no ingest needed).",
+    )
+    _add_db_arg(fetch)
+    fetch.add_argument("--provider", default="aws")
+    fetch.add_argument(
+        "--version",
+        dest="provider_version",
+        default=None,
+        help="Provider release to fetch, e.g. 6.75.0 (default: newest).",
+    )
+    fetch.add_argument(
+        "--repo", default=None, help="GitHub repository publishing the databases (owner/name)."
+    )
+    fetch.add_argument(
+        "--force",
+        action="store_true",
+        help="Replace the database even if it already has that release.",
+    )
+    fetch.add_argument(
+        "--no-verify",
+        action="store_true",
+        help="Accept a release without a SHA-256 checksum asset.",
+    )
+
     diff = commands.add_parser(
         "diff", help="Permission changes between two ingested provider releases."
     )
@@ -149,6 +175,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="AWS region (default: $AWS_REGION or $AWS_DEFAULT_REGION).",
     )
     return parser
+
+
+def _fetch_main(args: argparse.Namespace, db_path: Path) -> int:
+    from iac_deployer_policy.fetch import fetch_db
+
+    try:
+        result = fetch_db(
+            db_path,
+            provider=args.provider,
+            version=args.provider_version,
+            repo=args.repo,
+            force=args.force,
+            verify=not args.no_verify,
+        )
+    except (RuntimeError, ValueError) as exc:
+        print(f"deppolicy-ingest: {exc}", file=sys.stderr)
+        return 1
+    print(result.message)
+    return 0
 
 
 def _diff_main(args: argparse.Namespace, db_path: Path) -> int:
@@ -267,6 +312,8 @@ def main(argv: list[str] | None = None) -> int:
         return _benchmark_main(args, db_path)
     if args.command == "diff":
         return _diff_main(args, db_path)
+    if args.command == "fetch-db":
+        return _fetch_main(args, db_path)
     if args.command == "init-db":
         version = init_db(db_path)
         print(f"{db_path}: schema version {version}")
