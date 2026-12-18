@@ -51,8 +51,10 @@ def create_server(store: PermissionStore) -> FastMCP:
         str,
         Field(
             description="Terraform resource type, e.g. 'aws_s3_bucket'. Prefix with 'data.' "
-            "for a data source (e.g. 'data.aws_iam_policy_document') or 'ephemeral.' for an "
-            "ephemeral resource (e.g. 'ephemeral.aws_secretsmanager_secret_version')."
+            "for a data source (e.g. 'data.aws_iam_policy_document'), 'ephemeral.' for an "
+            "ephemeral resource (e.g. 'ephemeral.aws_secretsmanager_secret_version'), 'list.' "
+            "for a list resource used by terraform query (e.g. 'list.aws_instance') or "
+            "'action.' for an action (e.g. 'action.aws_lambda_invoke')."
         ),
     ]
     ProviderArg = Annotated[str, Field(description="Provider short name from list_providers.")]

@@ -82,9 +82,11 @@ func TestRegistrations(t *testing.T) {
 		got = append(got, rt.Kind+":"+rt.Name+":"+rt.Framework)
 	}
 	want := []string{
+		"action:aws_thing_apply_policy:framework",
 		"data_source:aws_local:sdkv2",
 		"data_source:aws_thing:sdkv2",
 		"ephemeral:aws_thing_secret:framework",
+		"list:aws_thing:sdkv2",
 		"resource:aws_thing:sdkv2",
 		"resource:aws_thing_fw:framework",
 		"resource:aws_thing_inline:sdkv2",
@@ -199,6 +201,19 @@ func TestRefinements(t *testing.T) {
 	assertCalls(t, rt, "delete", "fake.DeleteThing", "fake.DeleteThingPolicy~")
 }
 
+func TestListResourceAndAction(t *testing.T) {
+	r := fixture(t)
+	list := find(t, r, "list", "aws_thing")
+	assertCalls(t, list, "read", "fake.ListThings")
+	action := find(t, r, "action", "aws_thing_apply_policy")
+	assertCalls(t, action, "update", "fake.PutThingPolicy")
+	for _, rt := range []ResourceType{list, action} {
+		if len(rt.Operations) != 1 || len(rt.Unanalysed) != 0 {
+			t.Errorf("%s %s: unexpected operations/gaps: %v %v", rt.Kind, rt.Name, rt.Operations, rt.Unanalysed)
+		}
+	}
+}
+
 func TestEphemeralResource(t *testing.T) {
 	rt := find(t, fixture(t), "ephemeral", "aws_thing_secret")
 	// Open and Close are both reads: Terraform opens ephemeral resources in every phase.
@@ -269,9 +284,10 @@ func TestRealProvider(t *testing.T) {
 			"create": {"ec2.RunInstances", "ec2.AssociateIamInstanceProfile[iam_instance_profile]", "ec2.ModifyInstanceMetadataOptions[metadata_options]"},
 			"delete": {"ec2.TerminateInstances"},
 		},
-		// Read goes through a package-local interface (securityGroupRule.findByID).
+		// Read goes through a package-local interface (securityGroupRule.findByID) with two
+		// implementations (ingress, egress): ambiguous dispatch, so medium confidence.
 		"aws_vpc_security_group_ingress_rule": {
-			"read": {"ec2.DescribeSecurityGroupRules"},
+			"read": {"ec2.DescribeSecurityGroupRules~"},
 		},
 		"aws_security_group": {
 			"read":   {"ec2.DescribeSecurityGroups"},
@@ -291,6 +307,12 @@ func TestRealProvider(t *testing.T) {
 		}
 	}
 	// Calls proven conditional or interceptor-only must not reappear unconditionally.
+	// List resources (terraform query) and actions (apply) are analysed too.
+	for kind, name := range map[string]string{"list": "aws_s3_bucket_policy", "action": "aws_lambda_invoke"} {
+		if rt := find(t, r, kind, name); len(rt.Operations) == 0 {
+			t.Errorf("%s %s has no calls", kind, name)
+		}
+	}
 	for name, absent := range map[string]map[string][]string{
 		"aws_iam_role":  {"read": {"iam.ListRoleTags~"}, "create": {"iam.ListRoleTags~"}},
 		"aws_s3_bucket": {"create": {"s3.PutBucketTagging", "s3.PutBucketAcl"}},

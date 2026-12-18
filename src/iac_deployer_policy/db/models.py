@@ -139,10 +139,15 @@ def worst_confidence(*values: str) -> str:
     return min(values, key=lambda v: CONFIDENCE_RANK[v])
 
 
-KINDS = ("resource", "data_source", "ephemeral")
+KINDS = ("resource", "data_source", "ephemeral", "list", "action")
 """Kinds of Terraform resource types."""
 
-_KIND_PREFIXES = {"data_source": "data.", "ephemeral": "ephemeral."}
+_KIND_PREFIXES = {
+    "data_source": "data.",
+    "ephemeral": "ephemeral.",
+    "list": "list.",  # list resources (terraform query)
+    "action": "action.",  # actions invoked during apply
+}
 
 
 def type_label(kind: str, name: str) -> str:

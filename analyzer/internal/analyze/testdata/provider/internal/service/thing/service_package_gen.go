@@ -2,6 +2,8 @@ package thing
 
 import (
 	"context"
+	"iter"
+	"slices"
 
 	inttypes "example.com/provider/internal/types"
 )
@@ -39,6 +41,18 @@ func (p *servicePackage) SDKDataSources(ctx context.Context) []*inttypes.Service
 func (p *servicePackage) EphemeralResources(ctx context.Context) []*inttypes.ServicePackageFrameworkResource {
 	return []*inttypes.ServicePackageFrameworkResource{
 		{Factory: newThingSecretEphemeral, TypeName: "aws_thing_secret"},
+	}
+}
+
+func (p *servicePackage) SDKListResources(ctx context.Context) iter.Seq[*inttypes.ServicePackageSDKResource] {
+	return slices.Values([]*inttypes.ServicePackageSDKResource{
+		{Factory: newThingResourceAsListResource, TypeName: "aws_thing"},
+	})
+}
+
+func (p *servicePackage) Actions(ctx context.Context) []*inttypes.ServicePackageSDKResource {
+	return []*inttypes.ServicePackageSDKResource{
+		{Factory: newThingPolicyAction, TypeName: "aws_thing_apply_policy"},
 	}
 }
 

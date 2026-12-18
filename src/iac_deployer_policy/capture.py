@@ -38,6 +38,7 @@ _READ_RPCS = {
     "OpenEphemeralResource",
     "RenewEphemeralResource",
     "CloseEphemeralResource",
+    "ListResource",
 }
 
 
@@ -131,6 +132,10 @@ def parse_log(text: str) -> tuple[list[LoggedCall], str | None]:
             kind, rtype = "data_source", fields["tf_data_source_type"]
         elif fields.get("tf_ephemeral_resource_type"):
             kind, rtype = "ephemeral", fields["tf_ephemeral_resource_type"]
+        elif fields.get("tf_list_resource_type"):
+            kind, rtype = "list", fields["tf_list_resource_type"]
+        elif fields.get("tf_action_type"):
+            kind, rtype = "action", fields["tf_action_type"]
         else:
             continue  # provider configuration (e.g. sts GetCallerIdentity)
         if not service or not operation:
@@ -176,6 +181,8 @@ def attribute(
     for c in calls:
         if c.rpc in _READ_RPCS:
             ops = {Operation.READ}
+        elif c.rpc == "InvokeAction":
+            ops = {Operation.UPDATE}
         elif c.rpc == "ApplyResourceChange":
             ops = step_operations.get((c.kind, c.resource_type)) or (
                 {default} if default else set()

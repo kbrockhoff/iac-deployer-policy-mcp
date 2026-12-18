@@ -50,10 +50,12 @@ or in a JSON client configuration:
 | `check_policy_coverage` | Missing, denied, over-scoped and excess permissions in an existing policy |
 | `diff_provider_versions` | Permission changes between two provider releases |
 
-Resource types use Terraform's naming: `aws_s3_bucket`, `data.aws_vpc` for data sources and
+Resource types use Terraform's naming: `aws_s3_bucket`, `data.aws_vpc` for data sources,
 `ephemeral.aws_secretsmanager_secret_version` for ephemeral resources (needed in every
-phase that opens them). `terraform show -json` plans omit ephemeral resources, so pass
-the configuration as `hcl` too when generating a policy from a plan.
+phase that opens them), `list.aws_instance` for list resources used by `terraform query`
+(reads) and `action.aws_lambda_invoke` for actions (needed during apply only).
+`terraform show -json` plans omit ephemeral resources and do not cover actions or list
+resources, so pass the configuration as `hcl` too when generating a policy from a plan.
 
 ## Building the database yourself
 

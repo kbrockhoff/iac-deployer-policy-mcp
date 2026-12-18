@@ -219,7 +219,13 @@ def _from_hcl(usages: dict, text: str) -> None:
         parsed = hcl2.loads(text)
     except Exception as exc:  # the parser raises several unrelated exception types
         raise PolicyInputError(f"cannot parse HCL: {exc}") from None
-    blocks = (("resource", "resource"), ("data", "data_source"), ("ephemeral", "ephemeral"))
+    blocks = (
+        ("resource", "resource"),
+        ("data", "data_source"),
+        ("ephemeral", "ephemeral"),
+        ("list", "list"),  # .tfquery.hcl
+        ("action", "action"),
+    )
     for block, kind in blocks:
         for entry in parsed.get(block) or []:
             for raw_type, instances in entry.items():
@@ -471,8 +477,10 @@ def _build(
         )
         if not hcl:
             warnings.append(
-                "terraform show -json omits ephemeral resources; pass hcl, or resource_types "
-                "like 'ephemeral.aws_secretsmanager_secret_version', to include them"
+                "terraform show -json omits ephemeral resources (and does not cover actions or "
+                "list resources); pass hcl, or resource_types like "
+                "'ephemeral.aws_secretsmanager_secret_version' or 'action.aws_lambda_invoke', "
+                "to include them"
             )
     if hcl:
         _from_hcl(usages, hcl)

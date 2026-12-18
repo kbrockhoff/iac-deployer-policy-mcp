@@ -189,6 +189,11 @@ var registrationMethods = map[string][2]string{
 	"FrameworkResources":   {"resource", "framework"},
 	"FrameworkDataSources": {"data_source", "framework"},
 	"EphemeralResources":   {"ephemeral", "framework"},
+	// List resources (terraform query): SDK ones are framework list types wrapping the
+	// SDKv2 resource, so both are analysed through their List method.
+	"SDKListResources":       {"list", "sdkv2"},
+	"FrameworkListResources": {"list", "framework"},
+	"Actions":                {"action", "framework"},
 }
 
 func (a *Analyzer) registrations() ([]registration, []string) {
@@ -298,8 +303,13 @@ var ephemeralMethods = map[string]string{
 	"Open": "read", "Renew": "read", "Close": "read",
 }
 
+// List resources read (terraform query); actions run during apply only, so their
+// Invoke calls count as updates (apply = read + create + update).
+var listMethods = map[string]string{"List": "read"}
+var actionMethods = map[string]string{"Invoke": "update"}
+
 func (a *Analyzer) entries(reg registration) []entry {
-	if reg.framework == "sdkv2" {
+	if reg.framework == "sdkv2" && reg.kind != "list" {
 		return a.sdkv2Entries(reg.factory, 0)
 	}
 	return a.frameworkEntries(reg)
@@ -351,36 +361,56 @@ func (a *Analyzer) sdkv2Entries(factory *types.Func, depth int) []entry {
 
 // frameworkEntries finds the CRUD methods of the type the factory instantiates.
 func (a *Analyzer) frameworkEntries(reg registration) []entry {
-	fd := a.funcs[reg.factory]
-	if fd == nil {
+	return a.frameworkEntriesFrom(reg, reg.factory, 0)
+}
+
+// frameworkEntriesFrom finds the type a factory instantiates (composite literal, new(T)
+// or a declared variable) and returns its entry methods; if none qualifies it follows
+// the provider helpers the factory calls (e.g. a generic list resource constructor).
+func (a *Analyzer) frameworkEntriesFrom(reg registration, factory *types.Func, depth int) []entry {
+	fd := a.funcs[factory]
+	if fd == nil || depth > 2 {
 		return nil
 	}
 	info := fd.pkg.TypesInfo
 	var candidates []*types.Named
-	ast.Inspect(fd.decl.Body, func(n ast.Node) bool {
-		var t types.Type
-		switch x := n.(type) {
-		case *ast.CompositeLit:
-			t = info.TypeOf(x)
-		case *ast.CallExpr: // new(T)
-			if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok && id.Name == "new" && len(x.Args) == 1 {
-				t = info.TypeOf(x.Args[0])
-			}
-		}
+	var delegates []*types.Func
+	add := func(t types.Type) {
 		if named, ok := deref(t).(*types.Named); ok {
 			if _, isStruct := named.Underlying().(*types.Struct); isStruct &&
 				named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == fd.pkg.PkgPath {
 				candidates = append(candidates, named)
 			}
 		}
+	}
+	ast.Inspect(fd.decl.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.CompositeLit:
+			add(info.TypeOf(x))
+		case *ast.CallExpr:
+			if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok && id.Name == "new" && len(x.Args) == 1 {
+				add(info.TypeOf(x.Args[0])) // new(T)
+			} else if f := funcOf(info, x.Fun); f != nil && a.funcs[f] != nil {
+				delegates = append(delegates, f)
+			}
+		case *ast.Ident:
+			if v, ok := info.Defs[x].(*types.Var); ok {
+				add(v.Type()) // var r T; return &r
+			}
+		}
 		return true
 	})
+	methods := frameworkCRUDMethods
+	switch reg.kind {
+	case "ephemeral":
+		methods = ephemeralMethods
+	case "list":
+		methods = listMethods
+	case "action":
+		methods = actionMethods
+	}
 	for _, named := range candidates {
 		var found []entry
-		methods := frameworkCRUDMethods
-		if reg.kind == "ephemeral" {
-			methods = ephemeralMethods
-		}
 		for method, op := range methods {
 			if reg.kind == "data_source" && method != "Read" {
 				continue
@@ -391,7 +421,12 @@ func (a *Analyzer) frameworkEntries(reg registration) []entry {
 				found = append(found, entry{op: op, fn: f, pkg: fd.pkg, label: funcLabel(f)})
 			}
 		}
-		if hasOp(found, "read") {
+		if hasOp(found, "read") || (reg.kind == "action" && hasOp(found, "update")) {
+			return found
+		}
+	}
+	for _, d := range delegates {
+		if found := a.frameworkEntriesFrom(reg, d, depth+1); found != nil {
 			return found
 		}
 	}
@@ -574,8 +609,14 @@ func (w *walk) walkNode(n ast.Node, pkg *packages.Package, c walkCtx, chain []st
 				w.col.add(svc, op, c.cond, site, confidence)
 				return true
 			}
-			for _, impl := range w.a.implementations(f) {
-				w.visitFunc(impl, c, chain)
+			impls := w.a.implementations(f)
+			dispatch := c
+			if len(impls) > 1 {
+				// Which implementation runs depends on runtime values: medium confidence.
+				dispatch.degraded = true
+			}
+			for _, impl := range impls {
+				w.visitFunc(impl, dispatch, chain)
 			}
 			w.visitFunc(f, c, chain)
 		}
@@ -679,8 +720,11 @@ func (a *Analyzer) analyzeResource(reg registration) ResourceType {
 	for _, e := range a.entries(reg) {
 		byOp[e.op] = append(byOp[e.op], e)
 	}
-	required := []string{"read"} // data sources and ephemeral resources (Open)
-	if reg.kind == "resource" {
+	required := []string{"read"} // data sources, ephemeral (Open) and list resources
+	switch reg.kind {
+	case "action":
+		required = []string{"update"} // Invoke
+	case "resource":
 		required = []string{"create", "read", "delete"}
 	}
 	for _, op := range required {

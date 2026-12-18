@@ -104,7 +104,7 @@ class AttributeSpec:
 class ResourceTypeSpec:
     name: str
     kind: str = "resource"
-    """'resource', 'data_source' or 'ephemeral'."""
+    """'resource', 'data_source', 'ephemeral', 'list' or 'action'."""
     attributes: tuple[AttributeSpec, ...] = ()
 
 

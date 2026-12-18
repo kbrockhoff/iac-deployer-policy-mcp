@@ -15,7 +15,7 @@ from iac_deployer_policy.db.models import CONFIDENCE_RANK, KINDS, parse_type_lab
 from iac_deployer_policy.db.store import NotFoundError
 
 PhaseName = Literal["plan", "apply", "destroy", "read", "create", "update", "delete"]
-Kind = Literal["resource", "data_source", "ephemeral"]
+Kind = Literal["resource", "data_source", "ephemeral", "list", "action"]
 
 
 class ToolInputError(ValueError):
@@ -62,9 +62,12 @@ def _not_found(store: PermissionStore, provider: str, name: str, kind: str, vers
     names = [n for (k, n) in store.open_resource_types(provider) if k == kind]
     close = difflib.get_close_matches(name, names, n=5, cutoff=0.6)
     hint = f"; did you mean {', '.join(close)}?" if close else ""
-    label = {"data_source": "data source", "ephemeral": "ephemeral resource"}.get(
-        kind, "resource type"
-    )
+    label = {
+        "data_source": "data source",
+        "ephemeral": "ephemeral resource",
+        "list": "list resource",
+        "action": "action",
+    }.get(kind, "resource type")
     return ToolInputError(f"unknown {label} {name!r} in {provider} {version}{hint}")
 
 

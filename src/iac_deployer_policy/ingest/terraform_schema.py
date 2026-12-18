@@ -143,6 +143,8 @@ def parse_schema(document: dict[str, Any], source: str) -> tuple[ResourceTypeSpe
         ("resource_schemas", "resource"),
         ("data_source_schemas", "data_source"),
         ("ephemeral_resource_schemas", "ephemeral"),
+        ("list_resource_schemas", "list"),
+        ("action_schemas", "action"),
     )
     for key, kind in kinds:
         for name, schema in sorted(provider.get(key, {}).items()):
