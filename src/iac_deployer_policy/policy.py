@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 import hcl2
 
+from iac_deployer_policy import arnmatch
 from iac_deployer_policy.db import (
     LIFECYCLE_OPERATIONS,
     Operation,
@@ -64,6 +65,11 @@ class ResourceUsage:
     """Arguments written in each instance's configuration (references are UNKNOWN)."""
     values: list[dict[str, Any]] = field(default_factory=list)
     """Each instance's planned values (UNKNOWN until apply), aligned with configs."""
+    befores: list[dict[str, Any]] = field(default_factory=list)
+    """Prior state of instances the plan updates, replaces or deletes: arguments removed
+    from the configuration still need their cleanup permissions."""
+    plan_deletes: bool = False
+    """Some instance is deleted (or replaced) by the plan, which happens during apply."""
     known_config: bool = False
 
 
@@ -183,6 +189,12 @@ def _from_plan(
         usage.values.append(values)
         usage.known_config = True
         seen.add(_INSTANCE_KEY.sub("", address))
+        actions = set(change.get("actions") or [])
+        before = change.get("before")
+        if actions & {"update", "delete"} and isinstance(before, dict):
+            usage.befores.append(before)
+        if "delete" in actions:
+            usage.plan_deletes = True
 
     # Data sources read while planning are absent from resource_changes (only those
     # deferred to apply appear there); take them from the configuration instead.
@@ -255,7 +267,8 @@ def _argument_set(config: dict[str, Any], argument: str) -> bool:
 def _values_at(value: Any, path: list[str]) -> list[Any]:
     """Values at a dotted path, descending through nested blocks (lists of objects)."""
     if not path:
-        return [value]
+        # A list at the leaf (e.g. a set of ARNs) contributes each element.
+        return list(value) if isinstance(value, list) else [value]
     if isinstance(value, list):
         return [v for item in value for v in _values_at(item, path)]
     if isinstance(value, dict):
@@ -517,14 +530,14 @@ def _build(
                 actions.add(p.action)
                 types.add(label)
             for group in groups:
-                ops = set().union(*(LIFECYCLE_OPERATIONS[ph] for ph in group))
-                if p.operation in ops:
+                phases = [ph for ph in group if p.operation in _phase_ops(ph, usage)]
+                if phases:
                     plans[tuple(group)].add(
                         p.action,
                         resources,
                         _conditions(p, scope, via_service=via_service),
                         resource_type=label,
-                        phases=[str(ph) for ph in group if p.operation in LIFECYCLE_OPERATIONS[ph]],
+                        phases=[str(ph) for ph in phases],
                         required=p.required,
                     )
                     included += 1
@@ -618,6 +631,15 @@ def _aws_owned(provider: str):
     return load_rules().aws_owned_arns
 
 
+def _phase_ops(phase: Phase, usage: ResourceUsage) -> frozenset[Operation]:
+    """Operations a phase performs for a resource type: a plan's deletions and
+    replacements run during apply, so they need delete permissions there too."""
+    ops = LIFECYCLE_OPERATIONS[phase]
+    if phase is Phase.APPLY and usage.plan_deletes:
+        return ops | {Operation.DELETE}
+    return ops
+
+
 def _include(p: Permission, usage: ResourceUsage, mode: Conditional) -> bool:
     if p.required or mode == "all":
         return True
@@ -626,7 +648,28 @@ def _include(p: Permission, usage: ResourceUsage, mode: Conditional) -> bool:
     if not usage.known_config:  # auto without configuration: we cannot rule it out
         return True
     arguments = p.condition.split(",")
-    return any(_argument_set(cfg, arg) for cfg in usage.configs for arg in arguments)
+    if any(_argument_set(cfg, arg) for cfg in usage.configs for arg in arguments):
+        return True
+    # Arguments being removed by an update still need their cleanup calls.
+    if any(_argument_set(before, arg) for before in usage.befores for arg in arguments):
+        return True
+    # Provider default_tags appear only in the planned tags_all (a known, non-empty map).
+    return "tags" in arguments and any(
+        isinstance(v.get(key), dict) and v[key]
+        for v in usage.values
+        for key in ("tags_all", "tags")
+    )
+
+
+def _is_target_arn(value: Any, p: Permission, scope: Scope) -> bool:
+    """A known ARN the action can be scoped to: it must match one of the action's ARN
+    patterns (an instance profile ARN is not a role ARN for iam:PassRole)."""
+    if not (isinstance(value, str) and value.startswith("arn:")):
+        return False
+    if not p.arn_patterns:
+        return True
+    wildcard = Scope(partition="*")
+    return any(arnmatch.covers(wildcard.arn(pattern), value) for pattern in p.arn_patterns)
 
 
 def _resources(p: Permission, usage: ResourceUsage, scope: Scope) -> tuple[list[str], str | None]:
@@ -643,12 +686,14 @@ def _resources(p: Permission, usage: ResourceUsage, scope: Scope) -> tuple[list[
                 keys = path.split(".")
                 if not any(_is_set(v) for v in _values_at(config, keys)):
                     continue  # not configured on this instance: no target to scope
-                for value in [*_values_at(values, keys), *_values_at(config, keys)]:
-                    if isinstance(value, str) and value.startswith("arn:"):
+                # Every target (repeated nested blocks give several), preferring planned
+                # values, which resolve references known at plan time.
+                targets = _values_at(values, keys) or _values_at(config, keys)
+                for value in targets:
+                    if _is_target_arn(value, p, scope):
                         known.add(value)
-                        break
-                else:
-                    unknown = True
+                    elif _is_set(value):
+                        unknown = True  # a reference, a name, or another kind of ARN
         if known and not unknown:
             return sorted(known), None
         if not known and not unknown:

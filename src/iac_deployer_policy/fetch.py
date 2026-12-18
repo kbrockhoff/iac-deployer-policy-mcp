@@ -96,6 +96,23 @@ def _installed_provider_version(path: Path, provider: str) -> str | None:
     return str(latest) if latest else None
 
 
+def _ensure_current_schema(path: Path) -> None:
+    """Migrate an installed database to this package's schema (e.g. after an upgrade), or
+    refuse one that is newer than the package."""
+    conn = _configure(sqlite3.connect(path))
+    try:
+        found = conn.execute("PRAGMA user_version").fetchone()[0]
+        supported = latest_schema_version()
+        if found > supported:
+            raise FetchError(
+                f"{path} uses schema version {found}, but this iac-deployer-policy-mcp "
+                f"supports up to {supported}; upgrade the package"
+            )
+        migrate(conn)
+    finally:
+        conn.close()
+
+
 def _prepare(path: Path, provider: str) -> str:
     """Bring a downloaded database to this package's schema; return its provider
     version. Refuses databases newer than the package."""
@@ -134,14 +151,25 @@ def fetch_db(
     published = tag.removeprefix(f"{provider}-db-v").split("-", 1)[0]
 
     installed = _installed_provider_version(target, provider)
-    if installed == published and not force:
-        return FetchResult(
-            target,
-            tag,
-            installed,
-            False,
-            f"{target} already has {provider} {installed} ({tag}); use --force to replace it",
-        )
+    if installed and not force:
+        if installed == published:
+            _ensure_current_schema(target)
+            return FetchResult(
+                target,
+                tag,
+                installed,
+                False,
+                f"{target} already has {provider} {installed} ({tag}); use --force to replace it",
+            )
+        if version is None and Version.parse(installed) > Version.parse(published):
+            return FetchResult(
+                target,
+                tag,
+                installed,
+                False,
+                f"{target} has {provider} {installed}, newer than the published {published} "
+                f"({tag}); keeping it (use --force or --version to replace it)",
+            )
 
     url = _asset_url(release, ASSET)
     if not url:

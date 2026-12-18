@@ -98,29 +98,40 @@ def _apply_catalog(store: PermissionStore, cloud: str, catalog: Catalog) -> Cata
                 access_level=action.access_level,
                 description=action.description,
             )
+            linked_types = set()
             for rt_name, required in action.resource_types:
                 if store.has_catalog_resource_type(cloud, service.prefix, rt_name):
                     store.link_action_resource_type(cloud, qualified, rt_name, required=required)
+                    linked_types.add(rt_name)
                 else:
                     result.unresolved.append(f"{qualified} -> resource type {rt_name}")
             for key in action.condition_keys:
                 store.link_action_condition_key(
                     cloud, qualified, key, value_type=value_types.get(key)
                 )
+            # Links the catalog no longer lists would keep obsolete ARN scopes alive.
+            store.prune_action_links(cloud, qualified, linked_types, set(action.condition_keys))
             result.actions += 1
         result.services += 1
     for service in services:
         for operation in service.operations:
             op_id = store.upsert_catalog_operation(cloud, service.prefix, operation.name)
+            linked_actions = set()
             for action in operation.actions:
                 if store.has_catalog_action(cloud, action):
                     store.link_operation_action(op_id, cloud, action)
+                    linked_actions.add(action)
                 else:
                     result.unresolved.append(
                         f"operation {service.prefix}:{operation.name} -> action {action}"
                     )
             for sdk in operation.sdk_methods:
                 store.link_operation_sdk_method(op_id, sdk.package, sdk.client, sdk.method)
+            store.prune_operation_links(
+                op_id,
+                linked_actions,
+                {(m.package, m.client, m.method) for m in operation.sdk_methods},
+            )
             result.operations += 1
     result.unresolved.sort()
     store.clear_caches()
@@ -348,8 +359,9 @@ def _reconcile(
 
     New keys start at the release. For existing keys, managed evidence (source, detail)
     no longer reported is removed and new evidence is added. Rows whose only evidence was
-    managed and is no longer reported end at the release (or are deleted if they started
-    there). Evidence from unmanaged sources (manual, empirical) is never touched.
+    managed and is no longer reported end at the release with their evidence kept (or are
+    deleted if they started there). Evidence from unmanaged sources (manual, empirical) is
+    never touched.
     """
     release = snapshot.release.version
     managed = snapshot.managed_sources
@@ -381,12 +393,17 @@ def _reconcile(
         mine = [ev for ev in have if ev[0] in managed]
         if not mine:
             continue
-        for source, detail in mine:
-            store.remove_evidence(table, row_id, source, detail)
         if len(mine) == len(have):
+            # Only managed evidence: the mapping is gone from this release. End the row
+            # but keep its evidence, so historical lookups can still explain it.
             if since == release:
                 delete(row_id)
             else:
                 end(row_id)
             removed.append(label(key))
+        else:
+            # Unmanaged evidence (manual, empirical) keeps the row open; drop only the
+            # managed evidence that no longer supports it.
+            for source, detail in mine:
+                store.remove_evidence(table, row_id, source, detail)
     return added, removed

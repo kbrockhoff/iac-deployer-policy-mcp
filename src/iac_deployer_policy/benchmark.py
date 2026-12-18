@@ -183,8 +183,18 @@ class Boto3Account:
             MaxSessionDuration=3600,
             Description="Temporary deppolicy benchmark role",
         )["Role"]
-        for arn in policy_arns:
-            self._iam.attach_role_policy(RoleName=name, PolicyArn=arn)
+        attached: list[str] = []
+        try:
+            for arn in policy_arns:
+                self._iam.attach_role_policy(RoleName=name, PolicyArn=arn)
+                attached.append(arn)
+        except Exception:
+            # Roll back so a partial setup cannot leak the role (or block deleting the
+            # policies with DeleteConflict).
+            for arn in attached:
+                self._iam.detach_role_policy(RoleName=name, PolicyArn=arn)
+            self._iam.delete_role(RoleName=name)
+            raise
         return role["Arn"]
 
     def assume_role(self, role_arn: str, session_name: str) -> dict[str, str]:
@@ -257,8 +267,10 @@ def run_benchmark(
     if not (fixture / "main.tf").exists():
         raise BenchmarkError(f"{fixture} has no main.tf")
     result = BenchmarkResult(fixture=fixture.name)
-    with tempfile.TemporaryDirectory(prefix="deppolicy-bench-") as tmp:
-        work = workdir or Path(tmp) / fixture.name
+    tmp = None if workdir else Path(tempfile.mkdtemp(prefix="deppolicy-bench-"))
+    resources_remain = False
+    try:
+        work = workdir or tmp / fixture.name
         shutil.copytree(fixture, work, dirs_exist_ok=True)
         admin = Runner(fixture, work, terraform)
         caller = account.caller_arn()
@@ -320,7 +332,10 @@ def run_benchmark(
                     admin.run(["apply", "-destroy", "-auto-approve", "-input=false", "-no-color"])
                     result.cleanup.append("resources destroyed with the caller's session")
                 except CaptureError as exc:
-                    result.cleanup.append(f"RESOURCES MAY REMAIN in {work}: {exc}"[:1000])
+                    resources_remain = True
+                    result.cleanup.append(
+                        f"RESOURCES MAY REMAIN; Terraform state kept in {work}: {exc}"[:1000]
+                    )
             try:
                 if role_created:
                     account.delete_role(name, policy_arns)
@@ -329,6 +344,10 @@ def run_benchmark(
                 result.cleanup.append(f"deleted role {name} and {len(policy_arns)} policies")
             except Exception as exc:
                 result.cleanup.append(f"IAM CLEANUP FAILED for {name}: {exc}"[:1000])
+    finally:
+        # Keep the Terraform state when resources may remain, so cleanup can be retried.
+        if tmp is not None and not resources_remain:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     result.passed = (
         result.steps == ["plan", "apply", "refresh", "destroy"]

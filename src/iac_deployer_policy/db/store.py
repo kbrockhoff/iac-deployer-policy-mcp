@@ -406,6 +406,66 @@ class PermissionStore:
             f"{cloud} catalog operation {prefix}:{name}",
         )
 
+    def prune_action_links(
+        self, cloud: str, action: str, resource_types: set[str], condition_keys: set[str]
+    ) -> None:
+        """Drop an action's resource type and condition key links not in the given sets
+        (the catalog no longer lists them)."""
+        action_id = self._action_id(cloud, action)
+        for rt_id, name in self.conn.execute(
+            """SELECT car.resource_type_id, rt.name FROM catalog_action_resource_types car
+               JOIN catalog_resource_types rt ON rt.id = car.resource_type_id
+               WHERE car.action_id = ?""",
+            (action_id,),
+        ).fetchall():
+            if name not in resource_types:
+                self.conn.execute(
+                    """DELETE FROM catalog_action_resource_types
+                       WHERE action_id = ? AND resource_type_id = ?""",
+                    (action_id, rt_id),
+                )
+        for key_id, name in self.conn.execute(
+            """SELECT cak.condition_key_id, ck.name FROM catalog_action_condition_keys cak
+               JOIN catalog_condition_keys ck ON ck.id = cak.condition_key_id
+               WHERE cak.action_id = ?""",
+            (action_id,),
+        ).fetchall():
+            if name not in condition_keys:
+                self.conn.execute(
+                    """DELETE FROM catalog_action_condition_keys
+                       WHERE action_id = ? AND condition_key_id = ?""",
+                    (action_id, key_id),
+                )
+
+    def prune_operation_links(
+        self, operation_id: int, actions: set[str], sdk_methods: set[tuple[str, str, str]]
+    ) -> None:
+        """Drop an operation's authorized actions and SDK methods not in the given sets."""
+        for action_id, qualified in self.conn.execute(
+            """SELECT oa.action_id, s.prefix || ':' || a.name FROM catalog_operation_actions oa
+               JOIN catalog_actions a ON a.id = oa.action_id
+               JOIN catalog_services s ON s.id = a.service_id
+               WHERE oa.operation_id = ?""",
+            (operation_id,),
+        ).fetchall():
+            if qualified not in actions:
+                self.conn.execute(
+                    """DELETE FROM catalog_operation_actions
+                       WHERE operation_id = ? AND action_id = ?""",
+                    (operation_id, action_id),
+                )
+        for row in self.conn.execute(
+            """SELECT package, client, method FROM catalog_operation_sdk_methods
+               WHERE operation_id = ?""",
+            (operation_id,),
+        ).fetchall():
+            if tuple(row) not in sdk_methods:
+                self.conn.execute(
+                    """DELETE FROM catalog_operation_sdk_methods
+                       WHERE operation_id = ? AND package = ? AND client = ? AND method = ?""",
+                    (operation_id, *row),
+                )
+
     def link_operation_action(self, operation_id: int, cloud: str, action: str) -> None:
         self.conn.execute(
             """INSERT OR IGNORE INTO catalog_operation_actions (operation_id, action_id)

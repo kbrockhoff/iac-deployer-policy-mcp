@@ -90,6 +90,7 @@ func TestRegistrations(t *testing.T) {
 		"resource:aws_thing:sdkv2",
 		"resource:aws_thing_fw:framework",
 		"resource:aws_thing_inline:sdkv2",
+		"resource:aws_thing_polarity:sdkv2",
 		"resource:aws_thing_refined:sdkv2",
 	}
 	if !slices.Equal(got, want) {
@@ -178,10 +179,19 @@ func TestFrameworkResource(t *testing.T) {
 	rt := find(t, fixture(t), "resource", "aws_thing_fw")
 	assertCalls(t, rt, "create", "fake.CreateThing", "fake.PutThingPolicy[policy]")
 	assertCalls(t, rt, "read", "fake.GetThing")
-	assertCalls(t, rt, "delete", "fake.DeleteThing")
+	// state.Policy.IsNull() runs when policy is unset: unconditional, not "when set".
+	assertCalls(t, rt, "delete", "fake.DeleteThing", "fake.ListOtherTags")
 	if _, ok := rt.Operations["update"]; ok {
 		t.Error("no Update method, so no update calls expected")
 	}
+}
+
+func TestGuardPolarity(t *testing.T) {
+	rt := find(t, fixture(t), "resource", "aws_thing_polarity")
+	// !d.Get("disabled") and !ok from GetOk run when the argument is unset.
+	assertCalls(t, rt, "create", "fake.ListOtherTags", "fake.PutThingPolicy")
+	// v == "" runs when unset; HasChange(policy) && policy == "" still needs a policy change.
+	assertCalls(t, rt, "update", "fake.DeleteThingPolicy[policy]", "fake.DescribeDefaults")
 }
 
 func TestRefinements(t *testing.T) {

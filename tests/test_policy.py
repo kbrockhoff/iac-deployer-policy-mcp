@@ -416,3 +416,91 @@ def test_plan_includes_data_sources_read_at_plan_time(store):
     assert data["addresses"] == ["data.aws_s3_bucket.b", "module.net.data.aws_s3_bucket.m"]
     assert "s3:ListBucket" in actions(result)
     assert result["unknown_resource_types"] == []
+
+
+# -- PR #1 review fixes ---------------------------------------------------------------------------
+
+
+def change(address, actions, *, expressions=None, after=None, before=None, after_unknown=None):
+    doc = plan(
+        {
+            "address": address,
+            "expressions": expressions or {},
+            "after": after or {},
+            "after_unknown": after_unknown or {},
+        }
+    )
+    rc = doc["resource_changes"][0]
+    rc["change"]["actions"] = actions
+    if before is not None:
+        rc["change"]["before"] = before
+    return doc
+
+
+def test_plan_deletions_need_delete_in_apply(store):
+    """Review #6: a replacement deletes during apply."""
+    doc = change("aws_iam_role.r", ["delete", "create"])
+    apply_only = pol.generate_policy(store, plan_json=doc, phases=["apply"])
+    assert "s3:ListBucket" not in actions(apply_only)  # sanity: only the role is involved
+    delete_actions = {
+        p.action for p in store.get_permissions("aws", "aws_iam_role", Operation.DELETE)
+    }
+    update_only = pol.generate_policy(
+        store, plan_json=change("aws_iam_role.r", ["update"]), phases=["apply"]
+    )
+    assert delete_actions <= actions(apply_only) | {"iam:GetRole"}
+    assert actions(apply_only) >= actions(update_only)
+
+
+def test_removed_argument_keeps_cleanup_permissions(store):
+    """Review #7: removing tags in an update still needs the untag call."""
+    doc = change("aws_iam_role.r", ["update"], before={"tags": {"a": "b"}})
+    assert "iam:TagRole" in actions(pol.generate_policy(store, plan_json=doc))
+    unchanged = change("aws_iam_role.r", ["update"], before={"tags": {}})
+    assert "iam:TagRole" not in actions(pol.generate_policy(store, plan_json=unchanged))
+
+
+def test_default_tags_count_as_tags(store):
+    """Review #8: provider default_tags only show up in the planned tags_all."""
+    doc = change("aws_iam_role.r", ["create"], after={"tags_all": {"Team": "platform"}})
+    assert "iam:TagRole" in actions(pol.generate_policy(store, plan_json=doc))
+
+
+def test_every_target_is_scoped(store):
+    """Review #9: several known targets are all granted, an unknown one is reviewed."""
+    other = "arn:aws:iam::123456789012:role/second"
+    known = change(
+        "aws_instance.i",
+        ["create"],
+        expressions={"iam_instance_profile": {"constant_value": "x"}},
+        after={"iam_instance_profile": [ROLE_ARN, other]},
+    )
+    passrole = grant(pol.generate_policy(store, plan_json=known), "iam:PassRole")
+    assert passrole["Resource"] == sorted([ROLE_ARN, other])
+    mixed = change(
+        "aws_instance.i",
+        ["create"],
+        expressions={"iam_instance_profile": {"constant_value": "x"}},
+        after={"iam_instance_profile": [ROLE_ARN, "a-profile-name"]},
+    )
+    result = pol.generate_policy(store, plan_json=mixed, account=ACCOUNT)
+    assert set(grant(result, "iam:PassRole")["Resource"]) == {
+        ROLE_ARN,
+        f"arn:aws:iam::{ACCOUNT}:role/*",
+    }
+    assert result["review"]
+
+
+def test_non_role_arn_is_not_a_passrole_target(store):
+    """Review #5: an instance profile ARN cannot authorize passing its role."""
+    profile = f"arn:aws:iam::{ACCOUNT}:instance-profile/app"
+    doc = change(
+        "aws_instance.i",
+        ["create"],
+        expressions={"iam_instance_profile": {"constant_value": profile}},
+        after={"iam_instance_profile": profile},
+    )
+    result = pol.generate_policy(store, plan_json=doc, account=ACCOUNT)
+    resources = grant(result, "iam:PassRole")["Resource"]
+    assert profile not in (resources if isinstance(resources, list) else [resources])
+    assert result["review"][0]["actions"] == ["iam:PassRole"]

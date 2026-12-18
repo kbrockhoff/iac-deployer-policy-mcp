@@ -270,3 +270,65 @@ def test_mcp_tool(store):
     assert result["summary"]["missing"] == 2
     with pytest.raises(ToolError, match="no Statement"):
         call(store, "check_policy_coverage", policy_document={}, resource_types=["aws_iam_role"])
+
+
+# -- exact wildcard containment and intersection (PR #1 review #1, #2) ------------------------
+
+
+@pytest.mark.parametrize(
+    ("pattern", "required", "covers"),
+    [
+        ("arn:aws:s3:::*", "arn:aws:s3:::app-*", True),
+        ("arn:aws:s3:::app-*", "arn:aws:s3:::*", False),
+        ("arn:aws:iam::1:role/app-?", "arn:aws:iam::1:role/app-*", False),  # review #1
+        ("arn:aws:iam::1:role/app-*", "arn:aws:iam::1:role/app-?", True),
+        ("arn:aws:iam::1:role/app-?", "arn:aws:iam::1:role/app-x", True),
+        ("arn:aws:iam::1:role/app-x", "arn:aws:iam::1:role/app-?", False),
+        ("*", "anything*", True),
+        ("a*b*c", "a*bc", True),
+        ("a*b", "a*b*", False),
+    ],
+)
+def test_resource_containment(pattern, required, covers):
+    assert cov._resource_covers(pattern, required) is covers
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "overlap"),
+    [
+        ("arn:aws:iam::1:role/app-*", "arn:aws:iam::1:role/*-prod", True),  # review #2
+        ("arn:aws:iam::1:role/app-*", "arn:aws:iam::1:role/web-*", False),
+        ("a?c", "ab*", True),
+        ("abc", "abd", False),
+    ],
+)
+def test_resource_overlap(a, b, overlap):
+    assert cov._resources_overlap(a, b) is overlap
+
+
+def test_partially_overlapping_deny_is_a_denial(store):
+    """A Deny on role/*-prod overlaps a requirement for role/app-* (app-web-prod)."""
+    policy = doc(
+        allow("iam:*", "arn:aws:iam::123456789012:role/*"),
+        {"Effect": "Deny", "Action": "iam:*", "Resource": "arn:aws:iam::123456789012:role/*-prod"},
+    )
+    result = check(
+        store, policy, resource_types=["aws_iam_role"], account=ACCOUNT, name_prefix="app-"
+    )
+    assert "iam:GetRole" in statuses(result, "denied")
+    assert result["summary"]["sufficient"] is False
+
+
+def test_question_mark_policy_does_not_cover_star_requirement(store):
+    policy = doc(allow("iam:*", "arn:aws:iam::123456789012:role/app-?"))
+    result = check(
+        store, policy, resource_types=["aws_iam_role"], account=ACCOUNT, name_prefix="app-"
+    )
+    assert "iam:GetRole" in statuses(result, "missing")
+
+
+def test_wildcards_do_not_span_arn_segments():
+    # An access point ARN and a bucket ARN cannot be the same ARN.
+    assert not cov._resources_overlap("arn:aws:s3:*:*:accesspoint/*", "arn:aws:s3:::prod-*")
+    assert cov._resource_covers("arn:aws:s3:*:*:*", "arn:aws:s3:us-east-1:1:accesspoint/x")
+    assert not cov._resource_covers("arn:aws:s3:::*", "arn:aws:s3:*:*:accesspoint/*")

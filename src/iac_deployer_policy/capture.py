@@ -422,9 +422,18 @@ def capture(
     """Run a fixture against the active AWS session, compare, and optionally record."""
     if not (fixture / "main.tf").exists():
         raise CaptureError(f"{fixture} has no main.tf")
-    with tempfile.TemporaryDirectory(prefix="deppolicy-capture-") as tmp:
-        workdir = keep_dir or Path(tmp) / fixture.name
+    tmp = None if keep_dir else Path(tempfile.mkdtemp(prefix="deppolicy-capture-"))
+    workdir = keep_dir or tmp / fixture.name
+    keep = keep_dir is not None
+    try:
         observed, logged_version, steps = run_fixture(Runner(fixture, workdir, terraform))
+    except CaptureError as exc:
+        # If cleanup failed, keep the Terraform state so it can be destroyed by hand.
+        keep = keep or "cleanup destroy failed" in str(exc)
+        raise
+    finally:
+        if tmp is not None and not keep:
+            shutil.rmtree(tmp, ignore_errors=True)
     version = Version.parse(logged_version) if logged_version else store.latest_version(provider)
     if version is None:
         raise CaptureError(f"no {provider} release in the database")

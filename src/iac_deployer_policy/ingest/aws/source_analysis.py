@@ -69,6 +69,8 @@ def analyzer_command() -> tuple[list[str], Path | None]:
 
 def run_analyzer(source: str, release: Release, provider_dir: Path, out: Path) -> None:
     command, cwd = analyzer_command()
+    # The analyzer may run in another working directory (analyzer/): use absolute paths.
+    provider_dir, out = provider_dir.resolve(), out.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
     _run(
@@ -101,6 +103,7 @@ def analyzer_output(
     if sdk_calls_file:
         return _read(sdk_calls_file)
     if cache_dir:
+        cache_dir = cache_dir.resolve()
         cached = cache_dir / "sdk-calls" / f"aws@{release.version}.json"
         if not cached.exists():
             provider_dir = checkout(release, cache_dir / "src")

@@ -82,7 +82,8 @@ def fetch_schema(source: str, version: Version, cache_dir: Path | None = None) -
     terraform = terraform_binary()
     env = {**os.environ, "TF_IN_AUTOMATION": "1", "CHECKPOINT_DISABLE": "1"}
     if cache_dir:
-        plugins = cache_dir / "terraform-plugins"
+        # Terraform runs in a temporary directory, so the cache path must be absolute.
+        plugins = (cache_dir / "terraform-plugins").resolve()
         plugins.mkdir(parents=True, exist_ok=True)
         env["TF_PLUGIN_CACHE_DIR"] = str(plugins)
     local = short.split("/")[1]

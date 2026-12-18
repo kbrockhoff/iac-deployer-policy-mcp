@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any
 
+from iac_deployer_policy import arnmatch
 from iac_deployer_policy.db import PermissionStore
 from iac_deployer_policy.policy import Grant, PolicyInputError, _build
 
@@ -35,13 +36,11 @@ def _action_matches(pattern: str, action: str) -> bool:
 
 
 def _resource_covers(pattern: str, required: str) -> bool:
-    """Does policy resource `pattern` match every ARN that `required` can match?"""
-    return bool(_pattern(pattern, True).match(required))
+    return arnmatch.covers(pattern, required)
 
 
 def _resources_overlap(a: str, b: str) -> bool:
-    """Could some ARN match both patterns? (approximation: either covers the other)"""
-    return _resource_covers(a, b) or _resource_covers(b, a)
+    return arnmatch.overlaps(a, b)
 
 
 def _as_list(value: Any) -> list[str]:

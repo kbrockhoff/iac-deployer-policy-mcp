@@ -890,61 +890,189 @@ var frameworkGuardMethods = map[string]bool{
 // d.GetOk/HasChange/Get("arg") on SDKv2 ResourceData/ResourceDiff, or
 // model.Field.IsNull/IsUnknown/Equal on a framework model field with a tfsdk tag.
 func (a *Analyzer) guardArgument(info *types.Info, s *ast.IfStmt) string {
-	args := map[string]bool{}
-	var inspect func(n ast.Node, depth int)
-	inspect = func(n ast.Node, depth int) {
-		if n == nil {
-			return
+	g := guardEval{a: a, info: info, defs: map[*types.Var]ast.Expr{}}
+	// Variables defined in the if's init (v, ok := d.GetOk("x")) stand for their call.
+	if as, ok := s.Init.(*ast.AssignStmt); ok && len(as.Rhs) > 0 {
+		for i, lhs := range as.Lhs {
+			id, ok := lhs.(*ast.Ident)
+			if !ok {
+				continue
+			}
+			if v, ok := info.Defs[id].(*types.Var); ok {
+				rhs := as.Rhs[0]
+				if len(as.Rhs) == len(as.Lhs) {
+					rhs = as.Rhs[i]
+				}
+				g.defs[v] = rhs
+			}
 		}
-		ast.Inspect(n, func(x ast.Node) bool {
-			if id, ok := x.(*ast.Ident); ok && depth < 3 {
-				// A local boolean assigned from a guard expression (aclChanged := ...).
-				// Only boolean flags: following other locals (e.g. an input struct built
-				// from many arguments) would over-attribute the guard.
-				if v, ok := info.Uses[id].(*types.Var); ok && isBool(v.Type()) {
-					if def, ok := a.localDefs[v]; ok {
-						inspect(def, depth+1)
-					}
-				}
-				return true
-			}
-			call, ok := x.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok && id.Name == "getTagsIn" {
-				args["tags"] = true
-				return true
-			}
-			sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			switch {
-			case sdkv2GuardMethods[sel.Sel.Name] && isSDKv2Data(info.TypeOf(sel.X)):
-				for _, arg := range call.Args {
-					if v, ok := stringConst(info, arg); ok {
-						args[topLevel(v)] = true
-					}
-				}
-			case sel.Sel.Name == "getTagsIn" || sel.Sel.Name == "GetTagsIn":
-				args["tags"] = true
-			case frameworkGuardMethods[sel.Sel.Name]:
-				if tag := modelFieldTag(info, sel.X); tag != "" {
-					args[tag] = true
-				}
-			}
-			return true
-		})
 	}
-	inspect(s.Init, 0)
-	inspect(s.Cond, 0)
-	out := make([]string, 0, len(args))
-	for k := range args {
+	required := g.eval(s.Cond, true, 0)
+	if len(required) == 0 {
+		return ""
+	}
+	out := make([]string, 0, len(required))
+	for k := range required {
 		out = append(out, k)
 	}
 	sort.Strings(out)
 	return strings.Join(out, ",")
+}
+
+// guardEval works out, for an if condition, a set of arguments at least one of which must
+// be set (or changed) for the condition to have the wanted truth value. A nil set means
+// no such requirement can be established, so the guarded calls stay unconditional.
+type guardEval struct {
+	a    *Analyzer
+	info *types.Info
+	defs map[*types.Var]ast.Expr
+}
+
+func union(x, y map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for k := range x {
+		out[k] = true
+	}
+	for k := range y {
+		out[k] = true
+	}
+	return out
+}
+
+// eval returns the requirement for expression e to evaluate to `want`.
+func (g *guardEval) eval(e ast.Expr, want bool, depth int) map[string]bool {
+	if e == nil || depth > 6 {
+		return nil
+	}
+	switch x := ast.Unparen(e).(type) {
+	case *ast.UnaryExpr:
+		if x.Op == token.NOT {
+			return g.eval(x.X, !want, depth+1)
+		}
+	case *ast.BinaryExpr:
+		switch x.Op {
+		case token.LAND, token.LOR:
+			left, right := g.eval(x.X, want, depth+1), g.eval(x.Y, want, depth+1)
+			// "a && b" true (or "a || b" false) needs both: either side's requirement is
+			// necessary, so any known side will do. Otherwise both sides must be known.
+			if (x.Op == token.LAND) == want {
+				if left == nil {
+					return right
+				}
+				if right == nil {
+					return left
+				}
+				return union(left, right)
+			}
+			if left == nil || right == nil {
+				return nil
+			}
+			return union(left, right)
+		case token.EQL, token.NEQ:
+			for _, pair := range [][2]ast.Expr{{x.X, x.Y}, {x.Y, x.X}} {
+				if isZeroValue(g.info, pair[1]) {
+					// "v == zero" is true when v is unset: flip; "v != zero" keeps.
+					return g.eval(pair[0], want == (x.Op == token.NEQ), depth+1)
+				}
+			}
+			if want { // equal to (or different from) a specific value implies it is set
+				return union(g.eval(x.X, true, depth+1), g.eval(x.Y, true, depth+1))
+			}
+			return nil
+		case token.GTR, token.GEQ, token.LSS, token.LEQ:
+			if want {
+				return union(g.eval(x.X, true, depth+1), g.eval(x.Y, true, depth+1))
+			}
+			return nil
+		}
+	case *ast.TypeAssertExpr:
+		return g.eval(x.X, want, depth+1)
+	case *ast.Ident:
+		if v, ok := g.info.Uses[x].(*types.Var); ok {
+			if def, ok := g.defs[v]; ok {
+				return g.eval(def, want, depth+1)
+			}
+			// Boolean locals only: other locals (e.g. an input struct built from many
+			// arguments) would over-attribute the guard.
+			if def, ok := g.a.localDefs[v]; ok && isBool(v.Type()) {
+				return g.eval(def, want, depth+1)
+			}
+		}
+	case *ast.CallExpr:
+		return g.evalCall(x, want, depth)
+	}
+	return nil
+}
+
+// evalCall handles guard calls by their natural polarity: d.GetOk/HasChange/Get and
+// getTagsIn are true when the argument is set; framework IsNull/IsUnknown/Equal are true
+// when it is unset or unchanged.
+func (g *guardEval) evalCall(call *ast.CallExpr, want bool, depth int) map[string]bool {
+	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+		switch {
+		case id.Name == "getTagsIn":
+			return presence(want, true, "tags")
+		case id.Name == "len" && len(call.Args) == 1:
+			return g.eval(call.Args[0], want, depth+1)
+		}
+		return nil
+	}
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	switch {
+	case sdkv2GuardMethods[sel.Sel.Name] && isSDKv2Data(g.info.TypeOf(sel.X)):
+		var args []string
+		for _, arg := range call.Args {
+			if v, ok := stringConst(g.info, arg); ok {
+				args = append(args, topLevel(v))
+			}
+		}
+		return presence(want, true, args...)
+	case tagsInGetters[sel.Sel.Name]:
+		return presence(want, true, "tags")
+	case frameworkGuardMethods[sel.Sel.Name]:
+		if tag := modelFieldTag(g.info, sel.X); tag != "" {
+			return presence(want, false, tag)
+		}
+	case sel.Sel.Name == "Len" || sel.Sel.Name == "List":
+		// d.Get("x").(*schema.Set).Len(): the value of the receiver.
+		return g.eval(sel.X, want, depth+1)
+	}
+	return nil
+}
+
+// presence: a call that is true when its arguments are set (positive) yields them when
+// wanted true; one that is true when they are unset yields them when wanted false.
+func presence(want, positive bool, args ...string) map[string]bool {
+	if want != positive || len(args) == 0 {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, a := range args {
+		out[a] = true
+	}
+	return out
+}
+
+func isZeroValue(info *types.Info, e ast.Expr) bool {
+	if id, ok := ast.Unparen(e).(*ast.Ident); ok && (id.Name == "nil" || id.Name == "false") {
+		return true
+	}
+	tv, ok := info.Types[e]
+	if !ok || tv.Value == nil {
+		return false
+	}
+	switch tv.Value.Kind() {
+	case constant.String:
+		return constant.StringVal(tv.Value) == ""
+	case constant.Int, constant.Float:
+		return constant.Sign(tv.Value) == 0
+	case constant.Bool:
+		return !constant.BoolVal(tv.Value)
+	}
+	return false
 }
 
 // modelFieldTag returns the tfsdk tag of a struct field selection like plan.Policy.

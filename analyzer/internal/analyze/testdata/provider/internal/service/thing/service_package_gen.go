@@ -24,6 +24,10 @@ func (p *servicePackage) SDKResources(ctx context.Context) []*inttypes.ServicePa
 			Tags:     inttypes.ResourceTagsTypeAndAttribute("Thing", "arn"),
 		},
 		{
+			Factory:  resourceThingPolarity,
+			TypeName: "aws_thing_polarity",
+		},
+		{
 			Factory:  resourceThingInline,
 			TypeName: "aws_thing_inline",
 			Tags:     inttypes.ResourceTagsInline(),

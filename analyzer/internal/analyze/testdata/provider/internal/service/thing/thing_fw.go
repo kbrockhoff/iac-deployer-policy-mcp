@@ -53,5 +53,9 @@ func (r *thingFrameworkResource) Read(ctx context.Context) {
 }
 
 func (r *thingFrameworkResource) Delete(ctx context.Context) {
+	var state thingModel
+	if state.Policy.IsNull() { // runs when policy is unset
+		_, _ = r.meta.FakeClient(ctx).ListOtherTags(ctx, &fake.ThingInput{})
+	}
 	_, _ = r.meta.FakeClient(ctx).DeleteThing(ctx, &fake.ThingInput{})
 }
