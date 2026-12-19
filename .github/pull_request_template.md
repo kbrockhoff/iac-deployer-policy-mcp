@@ -1,29 +1,31 @@
 <!--
-Title: Conventional Commit, e.g. `feat(keto): flatten negated relations`.
-Use `!` after the type/scope for breaking changes. Release notes are generated from it.
+Title: Conventional Commit, e.g. `feat(policy): scope tagging actions`.
+Use `!` after the type/scope for breaking changes. release-please builds the version and
+changelog from it (below 1.0: feat and breaking changes bump the minor version, fix the
+patch).
 -->
 
 ## Summary
-<!-- What changes and why, in one to three sentences. Link issues with "Closes #123" and beads with "Refs: authztools-xxx". -->
+<!-- What changes and why, in one to three sentences. Link issues with "Closes #123" and beads with "Refs: deppolicy-xxx". -->
 
 ## Changes
-<!-- One bullet per user-visible change: CLI commands and flags, lint rules, invariants, translator output, finding codes, audit report, docs. -->
+<!-- One bullet per user-visible change: MCP tools and their arguments/output, CLI commands and flags, database schema or ingest output, the Claude Code plugin and skill, docs. -->
 -
 
 ## Breaking changes
-<!-- "None", or what breaks and how users migrate. Changes to CLI commands, flags, exit codes, generated target files, finding or rule codes, or the audit report schema (docs/design/audit-report.schema.json) are breaking. -->
+<!-- "None", or what breaks and how users migrate. Changes to MCP tool arguments or result fields, generated policy output, CLI commands and flags, exit codes, the database schema (new migration), or the analyzer JSON schema_version are breaking. -->
 None
 
 ## Validation
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass
-- [ ] `uv run pyright` passes
-- [ ] `uv run pytest` passes with the pinned toolchain installed (`tools/install-toolchain`); no `toolchain` tests skipped
-- [ ] New proofs, lint rules or translator checks have a seeded defect that the test suite shows is caught
-- [ ] New tool invocations go through `authztools.toolchain` and have a golden case in `tests/golden_cases.py`
-- [ ] Pin changes: `tools/install-toolchain` and `toolchain/pins.py` agree, and `tests/regenerate_golden.py` was run with the `result`/`argv` diffs reviewed
-- [ ] ADRs, `intent.md` and `docs/` match any change in behaviour or decision
+- [ ] `uv run ruff check` and `uv run ruff format --check` pass
+- [ ] `uv run pytest` passes
+- [ ] Go analyzer changes: `cd analyzer && gofmt -l . && go vet ./... && go test ./...` pass
+- [ ] Plugin or skill changes: `claude plugin validate . --strict` and `claude plugin validate plugins/deppolicy --strict` pass
+- [ ] Tool output changes: eval mocks regenerated (`plugins/deppolicy/evals/_tools/regenerate.py`); eval suite run if the skill changed
+- [ ] Policy output changes: integration benchmark run (`deppolicy-ingest benchmark fixtures/terraform/* --apply`)
+- [ ] `README.md`, `CLAUDE.md`/`AGENTS.md` and `intent.md` match any change in behaviour or decision
 
-<!-- Explain any unchecked box or skipped step, e.g. live Keto or cloud checks not run without credentials. -->
+<!-- Explain any unchecked box or skipped step, e.g. the AWS benchmark or plugin evals not run without credentials. -->
 
 ## Review notes
 <!-- Where to look first, risky areas, trade-offs, follow-ups. "None" if straightforward. -->
