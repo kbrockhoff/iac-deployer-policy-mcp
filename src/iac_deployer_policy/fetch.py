@@ -8,11 +8,13 @@ the local database, so a PyPI install can serve permissions without running inge
 
 import gzip
 import hashlib
+import http.client
 import json
 import os
 import shutil
 import sqlite3
 import tempfile
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,26 +45,49 @@ class FetchResult:
     message: str
 
 
-def _get(url: str, *, api: bool) -> bytes:
+def _get(url: str, *, api: bool, timeout: float = _TIMEOUT_S) -> bytes:
     headers = {"User-Agent": USER_AGENT}
+    token = None
     if api:
         headers["Accept"] = "application/vnd.github+json"
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
         if token:  # only ever sent to api.github.com, not to asset download hosts
             headers["Authorization"] = f"Bearer {token}"
+    try:
+        return _open(url, headers, timeout)
+    except urllib.error.HTTPError as exc:
+        if not (token and exc.code == 401):
+            raise FetchError(f"cannot download {url}: {exc}") from exc
+    # An expired or invalid token is rejected even for public repositories: retry anonymously.
+    del headers["Authorization"]
+    try:
+        return _open(url, headers, timeout)
+    except OSError as exc:
+        raise FetchError(
+            f"cannot download {url}: {exc} (GITHUB_TOKEN/GH_TOKEN was rejected as invalid)"
+        ) from exc
+
+
+def _open(url: str, headers: dict[str, str], timeout: float = _TIMEOUT_S) -> bytes:
     request = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=_TIMEOUT_S) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.read()
-    except OSError as exc:
-        raise FetchError(f"cannot download {url}: {exc}") from exc
+    except urllib.error.HTTPError:
+        raise
+    except (OSError, http.client.HTTPException) as exc:  # e.g. IncompleteRead
+        raise FetchError(f"cannot download {url}: {exc!r}") from exc
 
 
-def find_release(repo: str, provider: str = "aws", version: str | None = None) -> dict[str, Any]:
+def find_release(
+    repo: str, provider: str = "aws", version: str | None = None, *, timeout: float = _TIMEOUT_S
+) -> dict[str, Any]:
     """The newest published `<provider>-db-v*` release (or the one for `version`)."""
     prefix = f"{provider}-db-v"
     wanted = f"{prefix}{Version.parse(version)}" if version else None
-    releases = json.loads(_get(f"{API}/repos/{repo}/releases?per_page=100", api=True))
+    releases = json.loads(
+        _get(f"{API}/repos/{repo}/releases?per_page=100", api=True, timeout=timeout)
+    )
     for release in releases:  # newest first
         tag = release.get("tag_name", "")
         if release.get("draft") or release.get("prerelease") or not tag.startswith(prefix):
@@ -144,9 +169,13 @@ def fetch_db(
     repo: str | None = None,
     force: bool = False,
     verify: bool = True,
+    timeout: float = _TIMEOUT_S,
 ) -> FetchResult:
+    """Download the published database into `target` when it is newer than the installed
+    one (or missing). `timeout` bounds each network wait (connect, each read), in
+    seconds."""
     repo = repo or os.environ.get(REPO_ENV_VAR) or DEFAULT_REPO
-    release = find_release(repo, provider, version)
+    release = find_release(repo, provider, version, timeout=timeout)
     tag = release["tag_name"]
     published = tag.removeprefix(f"{provider}-db-v").split("-", 1)[0]
 
@@ -182,12 +211,12 @@ def fetch_db(
                 f"release {tag} has no {CHECKSUM_ASSET}; refusing an unverified download "
                 "(use --no-verify to accept it)"
             )
-        expected = _get(checksum_url, api=False).decode().split()[0].lower()
+        expected = _get(checksum_url, api=False, timeout=timeout).decode().split()[0].lower()
 
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".deppolicy-fetch-") as tmp:
         compressed = Path(tmp) / ASSET
-        compressed.write_bytes(_get(url, api=False))
+        compressed.write_bytes(_get(url, api=False, timeout=timeout))
         if expected is not None:
             actual = hashlib.sha256(compressed.read_bytes()).hexdigest()
             if actual != expected:

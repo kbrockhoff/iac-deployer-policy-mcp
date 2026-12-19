@@ -235,3 +235,46 @@ def test_tools_listed_with_schemas(tool_store):
     assert {"list_providers", "get_resource_permissions", "explain_permission"} <= set(listed)
     phase = listed["get_resource_permissions"].input_schema["properties"]["phase"]
     assert "destroy" in json.dumps(phase)
+
+
+# -- plan_path / hcl_dir (deppolicy-cio.1) ----------------------------------------------------
+
+
+def test_generate_and_check_from_paths(tool_store, tmp_path):
+    from test_policy import plan
+
+    plan_file = tmp_path / "plan.json"
+    plan_file.write_text(json.dumps(plan({"address": "aws_iam_role.r"})))
+    (tmp_path / "main.tf").write_text('resource "aws_iam_role" "r" {\n  name = "app"\n}\n')
+
+    generated = call(tool_store, "generate_policy", plan_path=str(plan_file)).structured_content
+    inline = call(
+        tool_store, "generate_policy", plan_json=json.loads(plan_file.read_text())
+    ).structured_content
+    assert generated == inline
+    from_dir = call(tool_store, "generate_policy", hcl_dir=str(tmp_path)).structured_content
+    assert [t["resource_type"] for t in from_dir["resource_types"]] == ["aws_iam_role"]
+
+    documents = [p["document"] for p in generated["policies"]]
+    checked = call(
+        tool_store,
+        "check_policy_coverage",
+        policy_document=documents,
+        plan_path=str(plan_file),
+        hcl_dir=str(tmp_path),
+    ).structured_content
+    assert checked["summary"]["sufficient"] is True
+
+
+def test_path_errors_are_tool_errors(tool_store, tmp_path):
+    from fastmcp.exceptions import ToolError
+
+    with pytest.raises(ToolError, match="is not a file"):
+        call(tool_store, "generate_policy", plan_path=str(tmp_path / "missing.json"))
+    with pytest.raises(ToolError, match="is not a directory"):
+        call(
+            tool_store,
+            "check_policy_coverage",
+            policy_document={"Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]},
+            hcl_dir=str(tmp_path / "missing"),
+        )

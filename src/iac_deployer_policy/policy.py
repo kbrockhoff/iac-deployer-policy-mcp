@@ -1,6 +1,7 @@
 """Least-privilege IAM policy generation for a Terraform deployer (deppolicy-acr.12).
 
-Inputs are resource types, a Terraform plan (`terraform show -json`) or HCL source.
+Inputs are resource types, a Terraform plan (`terraform show -json`, inline or a file
+path) or HCL source (inline, or a module directory read with its local modules).
 Plans and HCL also say which arguments are set (so only the conditional actions they
 trigger are included) and, for plans, the known values of arguments that name target
 resources (e.g. kms_key_id), which become exact Resource ARNs.
@@ -11,7 +12,8 @@ Output is deterministic: the same inputs and database give byte-identical polici
 import json
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any, Literal
 
 import hcl2
@@ -226,11 +228,25 @@ def _hcl_value(value: Any) -> Any:
     return value
 
 
-def _from_hcl(usages: dict, text: str) -> None:
+PLANLESS_KINDS = frozenset({"ephemeral", "list", "action"})
+"""Block kinds a `terraform show -json` plan does not contain; with a plan, HCL adds only
+these (the plan's own resources are more precise than their unevaluated HCL)."""
+
+
+def _from_hcl(
+    usages: dict,
+    text: str,
+    source: str | None = None,
+    kinds: frozenset[str] | None = None,
+    address_prefix: str = "",
+) -> dict[str, Any]:
+    """Add the blocks of one HCL document (only `kinds` when given); returns the parsed
+    document."""
     try:
         parsed = hcl2.loads(text)
     except Exception as exc:  # the parser raises several unrelated exception types
-        raise PolicyInputError(f"cannot parse HCL: {exc}") from None
+        where = f" {source}" if source else ""
+        raise PolicyInputError(f"cannot parse HCL{where}: {exc}") from None
     blocks = (
         ("resource", "resource"),
         ("data", "data_source"),
@@ -239,16 +255,91 @@ def _from_hcl(usages: dict, text: str) -> None:
         ("action", "action"),
     )
     for block, kind in blocks:
+        if kinds is not None and kind not in kinds:
+            continue
         for entry in parsed.get(block) or []:
             for raw_type, instances in entry.items():
                 rtype = _hcl_value(raw_type)
                 usage = _usage(usages, kind, rtype)
                 for raw_name, body in instances.items():
-                    usage.addresses.add(f"{type_label(kind, rtype)}.{_hcl_value(raw_name)}")
+                    usage.addresses.add(
+                        f"{address_prefix}{type_label(kind, rtype)}.{_hcl_value(raw_name)}"
+                    )
                     config = _hcl_value(body)
                     usage.configs.append(config)
                     usage.values.append(config)
                     usage.known_config = True
+    return parsed
+
+
+HCL_FILE_PATTERNS = ("*.tf", "*.tfquery.hcl")
+"""Files read from a module directory (configuration and terraform query files)."""
+
+
+def _read_plan(path: str) -> dict[str, Any]:
+    """Load a `terraform show -json` document from a file."""
+    file = Path(path).expanduser()
+    if not file.is_file():
+        raise PolicyInputError(f"plan_path {path!r} is not a file")
+    try:
+        return json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise PolicyInputError(f"plan_path {path!r} is not a JSON plan: {exc}") from None
+
+
+def _from_hcl_dir(
+    usages: dict, path: str, kinds: frozenset[str] | None = None, access: Any = None
+) -> list[str]:
+    """Add every block of a Terraform module directory and of the local modules it calls
+    (sources starting with ./ or ../), recursively. Returns warnings for module calls
+    whose source is not local (registry, git...), which are not read. The root module's
+    backend and provider blocks, and its `terraform init` state, go to `access`."""
+    root = Path(path).expanduser()
+    if not root.is_dir():
+        raise PolicyInputError(f"hcl_dir {path!r} is not a directory")
+    warnings: list[str] = []
+    # (directory, module address prefix, directories of the calls leading here). A
+    # directory called twice is read twice, once per module address; a call back into
+    # one of its own ancestors is a cycle and is skipped.
+    pending: list[tuple[Path, str, frozenset[Path]]] = [(root.resolve(), "", frozenset())]
+    while pending:
+        directory, prefix, ancestors = pending.pop(0)
+        if directory in ancestors:
+            continue
+        files = sorted({f for pattern in HCL_FILE_PATTERNS for f in directory.glob(pattern)})
+        if not files:
+            warnings.append(f"{prefix or 'hcl_dir'}: no Terraform files in {directory}")
+        for file in files:
+            try:
+                text = file.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                raise PolicyInputError(f"cannot read {file}: {exc}") from None
+            parsed = _from_hcl(usages, text, str(file), kinds, prefix)
+            if access is not None and not prefix:
+                access.add_hcl(parsed)
+            for entry in parsed.get("module") or []:
+                for raw_name, body in entry.items():
+                    name = f"{prefix}module.{_hcl_value(raw_name)}"
+                    source = _hcl_value((body or {}).get("source"))
+                    shown = source if isinstance(source, str) else "?"
+                    if isinstance(source, str) and source.startswith(("./", "../")):
+                        pending.append(
+                            ((directory / source).resolve(), f"{name}.", ancestors | {directory})
+                        )
+                    elif kinds is None:
+                        warnings.append(
+                            f"{name}: source {shown} is not a local directory and was not "
+                            "read; pass plan_path to cover it"
+                        )
+                    else:  # the plan covers its resources, but not these block kinds
+                        warnings.append(
+                            f"{name}: source {shown} is not a local directory; its "
+                            "ephemeral, list and action blocks (not in plans) were not "
+                            "read; pass them as resource_types"
+                        )
+    if access is not None:
+        access.add_init_state(root)
+    return warnings
 
 
 # -- argument inspection --------------------------------------------------------------------
@@ -440,7 +531,9 @@ def _build(
     *,
     resource_types: Iterable[str] = (),
     plan_json: dict[str, Any] | str | None = None,
+    plan_path: str | None = None,
     hcl: str | None = None,
+    hcl_dir: str | None = None,
     provider: str = "aws",
     version: str | None = None,
     phases: Iterable[str] = ("plan", "apply", "destroy"),
@@ -450,11 +543,16 @@ def _build(
     account: str | None = None,
     region: str | None = None,
     name_prefix: str | None = None,
+    terraform_access: bool = True,
     **_ignored: Any,
 ) -> tuple[list[list[Phase]], dict[tuple, _Plan], dict[str, Any]]:
     """Parse inputs and collect the grants for each phase group.
 
-    Returns (groups, plans by group, metadata for the result)."""
+    Returns (groups, plans by (section, phase group), metadata for the result). Sections
+    are `terraform_access.SECTIONS`: the resources, and (with `terraform_access`) the
+    state backend and assumed roles found in the configuration."""
+    from iac_deployer_policy import terraform_access as tfa
+
     providers = {p.name: p for p in store.list_providers()}
     if provider not in providers or not providers[provider].versions:
         raise PolicyInputError(f"unknown or empty provider {provider!r}")
@@ -473,8 +571,16 @@ def _build(
     if account is not None and not re.fullmatch(r"\d{12}", account):
         raise PolicyInputError("account must be a 12-digit AWS account ID")
 
+    if plan_json is not None and plan_path:
+        raise PolicyInputError("give plan_json or plan_path, not both")
+    if hcl and hcl_dir:
+        raise PolicyInputError("give hcl or hcl_dir, not both")
+    if plan_path:
+        plan_json = _read_plan(plan_path)
+
     usages: dict[tuple[str, str], ResourceUsage] = {}
     warnings: list[str] = []
+    access = tfa.AccessConfig()
     _from_types(usages, resource_types)
     if plan_json is not None:
         if isinstance(plan_json, str):
@@ -482,23 +588,23 @@ def _build(
                 plan_json = json.loads(plan_json)
             except ValueError as exc:
                 raise PolicyInputError(f"plan_json is not JSON: {exc}") from None
-        warnings += _from_plan(
-            usages,
-            plan_json,
-            providers[provider].source.split("/", 1)[1],
-            f"{provider}_",
-        )
-        if not hcl:
+        source = providers[provider].source.split("/", 1)[1]
+        warnings += _from_plan(usages, plan_json, source, f"{provider}_")
+        access.add_plan(plan_json, source)
+        if not hcl and not hcl_dir:
             warnings.append(
                 "terraform show -json omits ephemeral resources (and does not cover actions or "
-                "list resources); pass hcl, or resource_types like "
+                "list resources); pass hcl or hcl_dir, or resource_types like "
                 "'ephemeral.aws_secretsmanager_secret_version' or 'action.aws_lambda_invoke', "
                 "to include them"
             )
+    hcl_kinds = PLANLESS_KINDS if plan_json is not None else None
     if hcl:
-        _from_hcl(usages, hcl)
+        access.add_hcl(_from_hcl(usages, hcl, kinds=hcl_kinds))
+    if hcl_dir:
+        warnings += _from_hcl_dir(usages, hcl_dir, hcl_kinds, access)
     if not usages:
-        raise PolicyInputError("give resource_types, plan_json or hcl")
+        raise PolicyInputError("give resource_types, plan_json, plan_path, hcl or hcl_dir")
 
     scope = Scope(partition, account, region, name_prefix)
     owned = _aws_owned(provider)
@@ -506,7 +612,7 @@ def _build(
     review: dict[str, tuple[set[str], set[str]]] = {}
     unknown_types: list[str] = []
     analysed: list[dict[str, Any]] = []
-    plans = {tuple(g): _Plan() for g in groups}
+    plans = {(tfa.RESOURCES, tuple(g)): _Plan() for g in groups}
 
     for (kind, name), usage in sorted(usages.items()):
         label = type_label(kind, name)
@@ -518,7 +624,7 @@ def _build(
             unknown_types.append(label)
             continue
         included = 0
-        for p in perms:
+        for p in _narrow_tagging(perms):
             if not _include(p, usage, include_conditional):
                 continue
             resources, note = _resources(p, usage, scope)
@@ -532,7 +638,7 @@ def _build(
             for group in groups:
                 phases = [ph for ph in group if p.operation in _phase_ops(ph, usage)]
                 if phases:
-                    plans[tuple(group)].add(
+                    plans[(tfa.RESOURCES, tuple(group))].add(
                         p.action,
                         resources,
                         _conditions(p, scope, via_service=via_service),
@@ -555,10 +661,32 @@ def _build(
             f"none of the resource types are in {provider} {resolved}: {sorted(unknown_types)}"
         )
 
+    principals = {"provider": [tfa.CALLER], "backend": [tfa.CALLER], "caller": [tfa.CALLER]}
+    if terraform_access and provider == "aws":
+        reqs, principals, access_warnings = tfa.requirements(access, scope)
+        warnings += access_warnings
+        for req in reqs:
+            if req.note:
+                actions, types = review.setdefault(req.note, (set(), set()))
+                actions.add(req.action)
+                types.add(req.label)
+            for group in groups:
+                phases = [str(ph) for ph in group if str(ph) in req.phases]
+                if phases:
+                    plans.setdefault((req.section, tuple(group)), _Plan()).add(
+                        req.action,
+                        req.resources,
+                        {},
+                        resource_type=req.label,
+                        phases=phases,
+                        required=True,
+                    )
+
     meta = {
         "provider": provider,
         "version": str(resolved),
         "include_conditional": include_conditional,
+        "principals": principals,
         "review": [
             {"reason": reason, "actions": sorted(actions), "resource_types": sorted(types)}
             for reason, (actions, types) in sorted(review.items())
@@ -573,18 +701,33 @@ def _build(
 def generate_policy(store: PermissionStore, **options: Any) -> dict[str, Any]:
     """Build least-privilege deployer policies (see the module docstring).
 
-    Options: resource_types, plan_json, hcl, provider, version, phases, separate_phases,
-    include_conditional, partition, account, region, name_prefix, action_wildcards.
+    Options: resource_types, plan_json, plan_path, hcl, hcl_dir, provider, version,
+    phases, separate_phases, include_conditional, partition, account, region,
+    name_prefix, action_wildcards, terraform_access.
+
+    Each policy says which principal it is for (`attach_to`, resolved in `principals`):
+    `provider` (resource permissions: the role the AWS provider runs as), `backend` (state
+    backend: the backend's role) or `caller` (sts:AssumeRole: the identity running
+    Terraform). Without assumed roles all three are the caller.
     """
+    from iac_deployer_policy import terraform_access as tfa
+
     groups, plans, meta = _build(store, **options)
     separate_phases = options.get("separate_phases", False)
     action_wildcards = options.get("action_wildcards", False)
     warnings: list[str] = meta.pop("warnings")
     policies = []
-    for group in groups:
-        statements = _statements(plans[tuple(group)], action_wildcards)
+    for section, group in sorted(
+        plans, key=lambda k: (tfa.SECTIONS.index(k[0]), groups.index(list(k[1])))
+    ):
+        plan = plans[(section, group)]
+        if section != tfa.RESOURCES and not plan.grants:
+            continue
+        statements = _statements(plan, action_wildcards)
         docs = _documents(statements)
-        base = "deployer-" + "-".join(str(ph) for ph in group) if separate_phases else "deployer"
+        base = "deployer" if section == tfa.RESOURCES else f"deployer-{section}"
+        if separate_phases:
+            base += "-" + "-".join(str(ph) for ph in group)
         for i, doc in enumerate(docs, start=1):
             if _size(doc) > MANAGED_POLICY_MAX_CHARS:  # only a lone unsplittable statement
                 warnings.append(
@@ -595,13 +738,25 @@ def generate_policy(store: PermissionStore, **options: Any) -> dict[str, Any]:
                 {
                     "name": base if len(docs) == 1 else f"{base}-{i}",
                     "phases": [str(ph) for ph in group],
+                    "attach_to": tfa.ATTACH_TO[section],
                     "size": _size(doc),
                     "document": doc,
                 }
             )
 
+    # Policies for the same principal (one role when nothing is assumed) and phase group.
+    roles: dict[tuple[str, ...], list[str]] = {}
+    for name, targets in meta["principals"].items():
+        for target in targets:
+            roles.setdefault((target,), []).append(name)
     per_role = max(
-        sum(1 for p in policies if p["phases"] == [str(ph) for ph in group]) for group in groups
+        sum(
+            1
+            for p in policies
+            if p["attach_to"] in attached and p["phases"] == [str(ph) for ph in group]
+        )
+        for attached in roles.values()
+        for group in groups
     )
     if per_role > ROLE_MANAGED_POLICY_QUOTA:
         warnings.append(
@@ -615,11 +770,41 @@ def generate_policy(store: PermissionStore, **options: Any) -> dict[str, Any]:
         "version": meta["version"],
         "include_conditional": meta["include_conditional"],
         "policies": policies,
+        "principals": meta["principals"],
         "review": meta["review"],
         "resource_types": meta["resource_types"],
         "unknown_resource_types": meta["unknown_resource_types"],
         "warnings": sorted(warnings),
     }
+
+
+_TAGGING = re.compile(r"Tag", re.IGNORECASE)
+
+
+def _narrow_tagging(perms: list[Permission]) -> list[Permission]:
+    """Scope generic tagging actions to the resources this resource type touches.
+
+    Actions like ec2:CreateTags or rds:AddTagsToResource list every taggable resource
+    type of their service (106 ARN patterns for EC2), which bloats and splits policies.
+    A resource type can only tag what it otherwise works on, so keep the patterns its
+    non-tagging actions also target (aws_ebs_volume: volume; aws_instance: instance,
+    volume, network-interface... from RunInstances). If nothing overlaps, keep them all.
+    """
+    home = {
+        a
+        for p in perms
+        if not _TAGGING.search(p.action.partition(":")[2])
+        for a in p.arn_patterns
+        if a != "*"
+    }
+    out = []
+    for p in perms:
+        if _TAGGING.search(p.action.partition(":")[2]) and len(p.arn_patterns) > 1:
+            narrowed = tuple(a for a in p.arn_patterns if a in home)
+            if narrowed:
+                p = replace(p, arn_patterns=narrowed)
+        out.append(p)
+    return out
 
 
 def _aws_owned(provider: str):

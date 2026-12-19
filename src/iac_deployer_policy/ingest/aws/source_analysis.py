@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from iac_deployer_policy.config import default_cache_dir
 from iac_deployer_policy.db import Operation
 from iac_deployer_policy.ingest.base import Release, ResourceTypeSpec, SdkCallSpec
 
@@ -53,22 +54,41 @@ def checkout(release: Release, workdir: Path) -> Path:
     return target
 
 
-def analyzer_command() -> tuple[list[str], Path | None]:
+def analyzer_command(cache_dir: Path | None = None) -> tuple[list[str], Path | None]:
     """(command prefix, working directory) for running the analyzer: $DEPPOLICY_ANALYZER,
-    else `go run` from this repository's analyzer/ module."""
+    else `go run` from this repository's analyzer/ module (source checkouts), else the
+    prebuilt binary for the installed version from its GitHub release, cached under
+    <cache_dir>/bin (PyPI installs)."""
+    from iac_deployer_policy.ingest.aws.analyzer_download import (
+        AnalyzerDownloadError,
+        ensure_analyzer,
+    )
+
+    if not shutil.which("go"):
+        # Even the prebuilt binary type-checks the provider with go/packages, which runs
+        # the go command (and downloads the provider's modules).
+        raise SourceAnalysisError(
+            "the SDK call analyzer needs Go on PATH (https://go.dev/dl/), also with the "
+            "prebuilt binary; or pass --sdk-calls FILE"
+        )
     binary = os.environ.get(ANALYZER_ENV_VAR)
     if binary:
         return [binary], None
-    if (_ANALYZER_DIR / "go.mod").exists() and shutil.which("go"):
+    if (_ANALYZER_DIR / "go.mod").exists():
         return ["go", "run", "./cmd/tfsdkcalls"], _ANALYZER_DIR
-    raise SourceAnalysisError(
-        f"cannot run the SDK call analyzer: set ${ANALYZER_ENV_VAR} to a tfsdkcalls binary, "
-        "install Go and run from a source checkout, or pass --sdk-calls FILE"
-    )
+    try:
+        return [str(ensure_analyzer(cache_dir or default_cache_dir()))], None
+    except AnalyzerDownloadError as exc:
+        raise SourceAnalysisError(
+            f"cannot run the SDK call analyzer: {exc}. Set ${ANALYZER_ENV_VAR} to a tfsdkcalls "
+            "binary, run from a source checkout, or pass --sdk-calls FILE"
+        ) from None
 
 
-def run_analyzer(source: str, release: Release, provider_dir: Path, out: Path) -> None:
-    command, cwd = analyzer_command()
+def run_analyzer(
+    source: str, release: Release, provider_dir: Path, out: Path, cache_dir: Path | None = None
+) -> None:
+    command, cwd = analyzer_command(cache_dir)
     # The analyzer may run in another working directory (analyzer/): use absolute paths.
     provider_dir, out = provider_dir.resolve(), out.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -107,7 +127,7 @@ def analyzer_output(
         cached = cache_dir / "sdk-calls" / f"aws@{release.version}.json"
         if not cached.exists():
             provider_dir = checkout(release, cache_dir / "src")
-            run_analyzer(source, release, provider_dir, cached)
+            run_analyzer(source, release, provider_dir, cached, cache_dir)
         return _read(cached)
     with tempfile.TemporaryDirectory(prefix="deppolicy-analyzer-") as tmp:
         work = Path(tmp)

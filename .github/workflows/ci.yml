@@ -80,6 +80,25 @@ jobs:
       - name: Build
         run: go build -o "$RUNNER_TEMP/tfsdkcalls" ./cmd/tfsdkcalls
 
+  plugin:
+    name: claude code plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLAUDE_CODE_VERSION: 2.1.345
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Offline manifest checks; no credentials. The eval suite (model calls) runs
+      # manually: see plugins/deppolicy/README.md.
+      - name: Validate marketplace
+        run: npx --yes "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" plugin validate . --strict
+
+      - name: Validate plugin
+        run: npx --yes "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" plugin validate plugins/deppolicy --strict
+
   workflows:
     name: lint workflows
     runs-on: ubuntu-latest

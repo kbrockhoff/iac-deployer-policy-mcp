@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import sqlite3
+import urllib.error
 
 import pytest
 from test_diff import NEXT
@@ -36,6 +37,7 @@ class FakeGitHub:
         self.releases = []
         self.assets = {}
         self.requests = []
+        self.reject_token = False
 
     def release(
         self, tag, blob, *, checksum=True, bad_checksum=False, draft=False, prerelease=False
@@ -54,6 +56,8 @@ class FakeGitHub:
     def urlopen(self, request, timeout):
         self.requests.append(request)
         url = request.full_url
+        if self.reject_token and request.get_header("Authorization"):
+            raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, None)
         body = json.dumps(self.releases).encode() if url == API else self.assets.get(url)
         if body is None:
             raise OSError(f"404 {url}")
@@ -211,6 +215,16 @@ def test_token_only_sent_to_api(github, blobs, tmp_path, monkeypatch):
         assert has_auth == request.full_url.startswith("https://api.github.com/")
 
 
+def test_invalid_token_falls_back_to_anonymous(github, blobs, tmp_path, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "expired-token")
+    github.reject_token = True
+    github.release("aws-db-v6.1.0", blobs["6.1.0"])
+    result = fetch.fetch_db(tmp_path / "db.sqlite")
+    assert result.updated
+    api_auth = [r.get_header("Authorization") for r in github.requests if r.full_url == API]
+    assert api_auth == ["Bearer expired-token", None]
+
+
 def test_cli_fetch_then_serve(github, blobs, tmp_path, capsys):
     github.release("aws-db-v6.1.0", blobs["6.1.0"])
     db = tmp_path / "db.sqlite"
@@ -224,3 +238,21 @@ def test_cli_fetch_then_serve(github, blobs, tmp_path, capsys):
     assert providers[0]["latest_version"] == "6.1.0"
     assert cli.main(["fetch-db", "--db", str(db), "--version", "6.0"]) == 1
     assert "deppolicy-ingest:" in capsys.readouterr().err
+
+
+def test_incomplete_read_is_a_fetch_error(monkeypatch):
+    import http.client
+
+    class Truncated:
+        def read(self):
+            raise http.client.IncompleteRead(b"short", 5)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(fetch.urllib.request, "urlopen", lambda request, timeout: Truncated())
+    with pytest.raises(fetch.FetchError, match="IncompleteRead"):
+        fetch._open("https://example.invalid/x", {})

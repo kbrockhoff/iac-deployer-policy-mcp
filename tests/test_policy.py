@@ -504,3 +504,162 @@ def test_non_role_arn_is_not_a_passrole_target(store):
     resources = grant(result, "iam:PassRole")["Resource"]
     assert profile not in (resources if isinstance(resources, list) else [resources])
     assert result["review"][0]["actions"] == ["iam:PassRole"]
+
+
+# -- plan_path / hcl_dir (deppolicy-cio.1) ----------------------------------------------------
+
+
+def test_plan_path_matches_inline_plan(store, tmp_path):
+    doc = plan(
+        {
+            "address": "aws_instance.i",
+            "expressions": {"iam_instance_profile": {"constant_value": ROLE_ARN}},
+            "after": {"iam_instance_profile": ROLE_ARN},
+        }
+    )
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps(doc))
+    assert pol.generate_policy(store, plan_path=str(path)) == pol.generate_policy(
+        store, plan_json=doc
+    )
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"plan_path": "missing.json"}, "is not a file"),
+        ({"plan_json": {}, "plan_path": "x.json"}, "not both"),
+        ({"hcl": "", "hcl_dir": "."}, None),  # empty hcl is ignored
+        ({"hcl": "x = 1", "hcl_dir": "."}, "not both"),
+        ({"hcl_dir": "missing"}, "is not a directory"),
+    ],
+)
+def test_path_input_errors(store, tmp_path, monkeypatch, options, message):
+    monkeypatch.chdir(tmp_path)
+    if message is None:
+        with pytest.raises(pol.PolicyInputError, match="give resource_types"):
+            pol.generate_policy(store, **options)
+        return
+    with pytest.raises(pol.PolicyInputError, match=message):
+        pol.generate_policy(store, **options)
+
+
+def test_plan_path_not_json(store, tmp_path):
+    path = tmp_path / "plan.json"
+    path.write_text("not json")
+    with pytest.raises(pol.PolicyInputError, match="is not a JSON plan"):
+        pol.generate_policy(store, plan_path=str(path))
+
+
+def test_hcl_dir_follows_local_modules(store, tmp_path):
+    (tmp_path / "main.tf").write_text(
+        'resource "aws_iam_role" "r" {\n  name = "app"\n}\n'
+        'module "net" {\n  source = "./modules/net"\n}\n'
+        'module "remote" {\n  source = "terraform-aws-modules/vpc/aws"\n}\n'
+    )
+    (tmp_path / "modules" / "net").mkdir(parents=True)
+    (tmp_path / "modules" / "net" / "main.tf").write_text(
+        'data "aws_s3_bucket" "b" {\n  bucket = "x"\n}\n'
+        'module "back" {\n  source = "../.."\n}\n'  # cycle back to the root
+    )
+    result = pol.generate_policy(store, hcl_dir=str(tmp_path))
+    assert sorted(t["resource_type"] for t in result["resource_types"]) == [
+        "aws_iam_role",
+        "data.aws_s3_bucket",
+    ]
+    assert [w for w in result["warnings"] if "not a local directory" in w] == [
+        "module.remote: source terraform-aws-modules/vpc/aws is not a local directory "
+        "and was not read; pass plan_path to cover it"
+    ]
+
+
+def test_hcl_dir_parse_error_names_file(store, tmp_path):
+    (tmp_path / "bad.tf").write_text('resource "aws_iam_role" {')
+    with pytest.raises(pol.PolicyInputError, match=r"bad\.tf"):
+        pol.generate_policy(store, hcl_dir=str(tmp_path))
+
+
+@pytest.mark.parametrize("as_dir", [False, True])
+def test_hcl_with_plan_adds_only_planless_blocks(store, tmp_path, as_dir):
+    """The plan's resolved values must not be widened by the same resources' unevaluated
+    HCL; HCL only adds what a plan cannot contain (ephemeral, list, action blocks)."""
+    doc = plan(
+        {
+            "address": "aws_instance.i",
+            "expressions": {"iam_instance_profile": {"constant_value": ROLE_ARN}},
+            "after": {"iam_instance_profile": ROLE_ARN},
+        }
+    )
+    hcl = (
+        'resource "aws_instance" "i" {\n'
+        "  iam_instance_profile = aws_iam_instance_profile.p.name\n}\n"
+        'resource "aws_iam_role" "only_in_hcl" {\n  name = "x"\n}\n'
+        'module "remote" {\n  source = "terraform-aws-modules/vpc/aws"\n}\n'
+    )
+    if as_dir:
+        (tmp_path / "main.tf").write_text(hcl)
+        result = pol.generate_policy(store, plan_json=doc, hcl_dir=str(tmp_path))
+    else:
+        result = pol.generate_policy(store, plan_json=doc, hcl=hcl)
+    assert grant(result, "iam:PassRole")["Resource"] == ROLE_ARN
+    assert result["review"] == []
+    assert [t["resource_type"] for t in result["resource_types"]] == ["aws_instance"]
+    assert not any("omits ephemeral" in w for w in result["warnings"])
+    remote = [w for w in result["warnings"] if "not a local" in w]
+    assert remote == (
+        [
+            "module.remote: source terraform-aws-modules/vpc/aws is not a local directory; "
+            "its ephemeral, list and action blocks (not in plans) were not read; pass them "
+            "as resource_types"
+        ]
+        if as_dir
+        else []  # inline hcl does not follow module calls
+    )
+
+
+# -- tagging scope (deppolicy-mwp) ------------------------------------------------------------
+
+
+def _perm(action, *arns):
+    return pol.Permission(action, Operation.CREATE, "", tuple(arns), (), ("source_analysis",))
+
+
+def test_tagging_actions_scoped_to_the_resource_types_own_arns():
+    volume = "arn:${Partition}:ec2:${Region}:${Account}:volume/${VolumeId}"
+    instance = "arn:${Partition}:ec2:${Region}:${Account}:instance/${InstanceId}"
+    every = [f"arn:${{Partition}}:ec2:${{Region}}:${{Account}}:thing{i}/x" for i in range(100)]
+    perms = [
+        _perm("ec2:CreateVolume", volume),
+        _perm("ec2:DescribeVolumes", "*"),
+        _perm("ec2:CreateTags", *every, volume, instance),
+        _perm("ec2:DescribeTags", "*"),
+    ]
+    narrowed = {p.action: p.arn_patterns for p in pol._narrow_tagging(perms)}
+    assert narrowed["ec2:CreateTags"] == (volume,)
+    assert narrowed["ec2:DescribeTags"] == ("*",)
+    assert narrowed["ec2:CreateVolume"] == (volume,)
+
+
+def test_tagging_kept_whole_without_overlap():
+    tags = _perm("ec2:CreateTags", "arn:a/1", "arn:a/2")
+    assert pol._narrow_tagging([tags, _perm("ec2:Describe", "*")])[0] == tags
+
+
+def test_hcl_dir_addresses_keep_module_prefixes(store, tmp_path):
+    (tmp_path / "main.tf").write_text(
+        'resource "aws_iam_role" "r" {\n  name = "root"\n}\n'
+        'module "a" {\n  source = "./mod"\n}\n'
+        'module "b" {\n  source = "./mod"\n}\n'
+    )
+    (tmp_path / "mod").mkdir()
+    (tmp_path / "mod" / "main.tf").write_text(
+        'resource "aws_iam_role" "r" {\n  name = "child"\n}\n'
+        'module "loop" {\n  source = "../"\n}\n'  # cycle back to the root
+    )
+    result = pol.generate_policy(store, hcl_dir=str(tmp_path))
+    [role] = [t for t in result["resource_types"] if t["resource_type"] == "aws_iam_role"]
+    assert role["addresses"] == [
+        "aws_iam_role.r",
+        "module.a.aws_iam_role.r",
+        "module.b.aws_iam_role.r",
+    ]

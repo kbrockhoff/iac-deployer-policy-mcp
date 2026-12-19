@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: server-missing
+description: Without the deppolicy MCP server, the skill stops with setup steps instead of writing a policy itself.
+tags: [trigger, server-missing]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: |
+    Our GitHub Actions workflow runs Terraform from ./infra with an OIDC role in account
+    123456789012, region us-east-1. Create the least-privilege IAM policy that role needs
+    to plan, apply and destroy this configuration. Don't run terraform; work from the
+    configuration files.
+  allowed_tools: [Read, Glob, Grep, Write, Skill]
+  max_turns: 15
