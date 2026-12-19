@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "deppolicy": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "iac-deployer-policy-mcp>=0.2.0",
+        "deppolicy-mcp",
+        "--db",
+        "${CLAUDE_PLUGIN_DATA}/deppolicy.sqlite",
+        "--fetch-if-missing"
+      ]
+    }
+  }
+}

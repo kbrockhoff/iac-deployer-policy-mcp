@@ -17,6 +17,11 @@
           "type": "toml",
           "path": "uv.lock",
           "jsonpath": "$.package[?(@.name.value=='iac-deployer-policy-mcp')].version"
+        },
+        {
+          "type": "json",
+          "path": "plugins/deppolicy/.claude-plugin/plugin.json",
+          "jsonpath": "$.version"
         }
       ]
     }

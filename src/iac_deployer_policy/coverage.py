@@ -123,8 +123,15 @@ def parse_policies(policy: Any) -> list[Statement]:
     return statements
 
 
-def _evaluate(grant: Grant, statements: list[Statement]) -> dict[str, Any]:
-    """Coverage status of one required grant."""
+def _evaluate(
+    grant: Grant, statements: list[Statement], action_resources: set[str] | None = None
+) -> dict[str, Any]:
+    """Coverage status of one required grant. A statement is broader than needed only
+    when none of its resources is required for the action by any grant
+    (`action_resources`, default this grant's): a wide grant another requirement needs
+    (e.g. s3:ListBucket on every bucket for a bucket with an unknown name) does not make
+    a narrow one (the state bucket) over-scoped."""
+    justified = action_resources if action_resources is not None else grant.resources
     allows = [s for s in statements if s.effect == "Allow" and s.matches_action(grant.action)]
     denies = [s for s in statements if s.effect == "Deny" and s.matches_action(grant.action)]
     covered, conditional, uncovered, denied, broader = [], [], [], [], set()
@@ -145,7 +152,7 @@ def _evaluate(grant: Grant, statements: list[Statement]) -> dict[str, Any]:
             covered.append(resource)
             for s in unconditional:
                 granted = s.resources if not s.not_resources else ("NotResource",)
-                if not any(_resource_covers(resource, g) for g in granted):
+                if not any(_resource_covers(r, g) for g in granted for r in justified):
                     broader.add(f"{s.sid}: {', '.join(granted)}")
         elif any(s.covers_resource(resource) for s in allows):
             conditional.append(resource)
@@ -225,20 +232,25 @@ def _excess(statements: list[Statement], required: set[str], catalog: list[str])
 def check_policy_coverage(store: PermissionStore, policy: Any, **options: Any) -> dict[str, Any]:
     """Compare `policy` (document, JSON string or list of documents) with the permissions
     needed for the given resources. Options are generate_policy's inputs and scoping:
-    resource_types, plan_json, hcl, provider, version, phases, include_conditional,
-    partition, account, region, name_prefix."""
+    resource_types, plan_json, plan_path, hcl, hcl_dir, provider, version, phases,
+    include_conditional, partition, account, region, name_prefix, terraform_access."""
     statements = parse_policies(policy)
     options = {**options, "separate_phases": False}
     _, plans, meta = _build(store, **options)
-    [plan] = plans.values()
+    # One phase group; the resources and the Terraform access sections (backend,
+    # assumed roles) are all required of the policies given.
+    grants = [g for _, plan in sorted(plans.items()) for _, g in sorted(plan.grants.items())]
 
-    results = [_evaluate(g, statements) for _, g in sorted(plan.grants.items())]
+    by_action: dict[str, set[str]] = {}
+    for g in grants:
+        by_action.setdefault(g.action, set()).update(g.resources)
+    results = [_evaluate(g, statements, by_action[g.action]) for g in grants]
     by_status: dict[str, list[dict[str, Any]]] = {}
     for r in results:
         by_status.setdefault(r["status"], []).append(r)
 
     cloud = next(p.cloud for p in store.list_providers() if p.name == meta["provider"])
-    required_actions = {g.action for g in plan.grants.values()}
+    required_actions = {g.action for g in grants}
     excess = _excess(statements, required_actions, store.catalog_actions(cloud))
     over_scoped = [r for r in results if "granted_on_broader_resources" in r]
 
@@ -246,6 +258,7 @@ def check_policy_coverage(store: PermissionStore, policy: Any, **options: Any) -
         "provider": meta["provider"],
         "version": meta["version"],
         "include_conditional": meta["include_conditional"],
+        "principals": meta["principals"],
         "summary": {
             "required_grants": len(results),
             "covered": len(by_status.get("covered", [])),

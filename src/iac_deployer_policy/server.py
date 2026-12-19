@@ -62,6 +62,33 @@ def create_server(store: PermissionStore) -> FastMCP:
         str | None,
         Field(description="Provider release, e.g. '6.75.0'. Defaults to the latest ingested."),
     ]
+    PlanPathArg = Annotated[
+        str | None,
+        Field(
+            description="Path to a file holding `terraform show -json <planfile>` output, "
+            "read by the server instead of passing plan_json inline (preferred for large "
+            "plans). Absolute, or relative to the server's working directory."
+        ),
+    ]
+    TerraformAccessArg = Annotated[
+        bool,
+        Field(
+            description="Also cover what Terraform itself needs, found in the "
+            "configuration: the S3 state backend (bucket, state key, .tflock or DynamoDB "
+            'lock table, KMS key) and sts:AssumeRole for assume_role in provider "aws" '
+            "and backend blocks. The backend is read from hcl/hcl_dir and from hcl_dir's "
+            ".terraform/terraform.tfstate after terraform init."
+        ),
+    ]
+    HclDirArg = Annotated[
+        str | None,
+        Field(
+            description="Terraform module directory whose *.tf and *.tfquery.hcl files are "
+            "read, following local module sources (./, ../); remote modules are not read. "
+            "With a plan, only its ephemeral, list and action blocks are added (a plan "
+            "does not contain them). Absolute, or relative to the server's working directory."
+        ),
+    ]
 
     @mcp.tool(annotations=read_only)
     def get_resource_permissions(
@@ -181,10 +208,15 @@ def create_server(store: PermissionStore) -> FastMCP:
                 "argument values select conditional actions and exact target ARNs."
             ),
         ] = None,
+        plan_path: PlanPathArg = None,
         hcl: Annotated[
             str | None,
-            Field(description="Terraform configuration (.tf contents) to cover."),
+            Field(
+                description="Terraform configuration (.tf contents) to cover. With a plan, "
+                "only its ephemeral, list and action blocks are added."
+            ),
         ] = None,
+        hcl_dir: HclDirArg = None,
         phases: Annotated[
             list[tools.PhaseName] | None,
             Field(description="Lifecycle phases to grant; default plan, apply and destroy."),
@@ -211,6 +243,7 @@ def create_server(store: PermissionStore) -> FastMCP:
             bool,
             Field(description="Collapse actions to service:* (less least-privilege)."),
         ] = False,
+        terraform_access: TerraformAccessArg = True,
         provider: ProviderArg = "aws",
         version: VersionArg = None,
     ) -> dict[str, Any]:
@@ -222,13 +255,21 @@ def create_server(store: PermissionStore) -> FastMCP:
         and iam:AWSServiceName. Output is deterministic. Documents over the 6144-character
         managed policy limit are split. Entries in `review` were scoped approximately
         (e.g. a role or KMS key not known until apply) and should be checked.
+
+        Policies are named deployer (resource permissions), deployer-backend (S3 state
+        backend) and deployer-assume-role (sts:AssumeRole). Each has `attach_to`:
+        provider, backend or caller, resolved in `principals` to role ARNs or 'caller'
+        (the identity running Terraform). Without assumed roles, attach them all to the
+        caller.
         """
         try:
             return policy.generate_policy(
                 store,
                 resource_types=resource_types or (),
                 plan_json=plan_json,
+                plan_path=plan_path,
                 hcl=hcl,
+                hcl_dir=hcl_dir,
                 provider=provider,
                 version=version,
                 phases=phases or ("plan", "apply", "destroy"),
@@ -239,6 +280,7 @@ def create_server(store: PermissionStore) -> FastMCP:
                 region=region,
                 name_prefix=name_prefix,
                 action_wildcards=action_wildcards,
+                terraform_access=terraform_access,
             )
         except policy.PolicyInputError as exc:
             raise ToolError(str(exc)) from None
@@ -260,7 +302,9 @@ def create_server(store: PermissionStore) -> FastMCP:
             dict[str, Any] | str | None,
             Field(description="Output of `terraform show -json <planfile>`."),
         ] = None,
+        plan_path: PlanPathArg = None,
         hcl: Annotated[str | None, Field(description="Terraform configuration (.tf).")] = None,
+        hcl_dir: HclDirArg = None,
         phases: Annotated[
             list[tools.PhaseName] | None,
             Field(description="Phases the role must support; default plan, apply, destroy."),
@@ -275,6 +319,7 @@ def create_server(store: PermissionStore) -> FastMCP:
         name_prefix: Annotated[
             str | None, Field(description="Resource name prefix the role is meant for.")
         ] = None,
+        terraform_access: TerraformAccessArg = True,
         provider: ProviderArg = "aws",
         version: VersionArg = None,
     ) -> dict[str, Any]:
@@ -293,7 +338,9 @@ def create_server(store: PermissionStore) -> FastMCP:
                 policy_document,
                 resource_types=resource_types or (),
                 plan_json=plan_json,
+                plan_path=plan_path,
                 hcl=hcl,
+                hcl_dir=hcl_dir,
                 provider=provider,
                 version=version,
                 phases=phases or ("plan", "apply", "destroy"),
@@ -302,6 +349,7 @@ def create_server(store: PermissionStore) -> FastMCP:
                 account=account,
                 region=region,
                 name_prefix=name_prefix,
+                terraform_access=terraform_access,
             )
         except policy.PolicyInputError as exc:
             raise ToolError(str(exc)) from None
@@ -321,14 +369,30 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Path to the SQLite permissions database (default: ${DB_ENV_VAR} or "
         "./deppolicy.sqlite).",
     )
+    parser.add_argument(
+        "--fetch-if-missing",
+        action="store_true",
+        help="Download the latest published database first when the database file does "
+        "not exist (as 'deppolicy-ingest fetch-db' does).",
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    db_path = args.db or default_db_path()
+    if args.fetch_if_missing and not db_path.exists():
+        from iac_deployer_policy.fetch import fetch_db
+
+        print(f"deppolicy-mcp: {db_path} not found; downloading it", file=sys.stderr)
+        try:
+            print(f"deppolicy-mcp: {fetch_db(db_path).message}", file=sys.stderr)
+        except (RuntimeError, ValueError, OSError) as exc:
+            print(f"deppolicy-mcp: cannot download the database: {exc}", file=sys.stderr)
+            return 1
     try:
-        conn = connect(args.db or default_db_path(), read_only=True)
+        conn = connect(db_path, read_only=True)
     except SchemaVersionError as exc:
         print(f"deppolicy-mcp: {exc}", file=sys.stderr)
         return 1

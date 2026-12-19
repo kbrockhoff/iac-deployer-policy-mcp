@@ -47,7 +47,54 @@ the current `hashicorp/aws` provider), verifies its SHA-256 and replaces the loc
 database only when a newer provider release is available. The database path defaults to
 `$DEPPOLICY_DB`, then `./deppolicy.sqlite`.
 
-Then register the server with your coding agent (see below).
+Then register the server with your coding agent (see below). With Claude Code, the
+plugin does all of this in one step.
+
+## Claude Code plugin and agent skill
+
+The `deppolicy` plugin bundles the MCP server with the `generate-deployer-policy` agent
+skill, which walks the agent through producing a deployer policy for a Terraform root
+module: plan or read the configuration, call `generate_policy`, write the policy files,
+and verify them with `check_policy_coverage`.
+
+```
+/plugin install deppolicy --marketplace kbrockhoff/iac-deployer-policy-mcp
+```
+
+On Claude Code before 2.1.275, add the marketplace first:
+
+```bash
+claude plugin marketplace add kbrockhoff/iac-deployer-policy-mcp
+claude plugin install deppolicy@iac-deployer-policy-mcp
+```
+
+The plugin needs [uv](https://docs.astral.sh/uv/) on the `PATH` Claude Code starts with.
+It runs the server through `uvx`, and on first start downloads the published database
+(about 9 MB) into the plugin's data directory, so no separate install or `fetch-db` is
+needed. See [plugins/deppolicy/README.md](plugins/deppolicy/README.md) for updating that
+database.
+
+Example prompts:
+
+- "Create a least-privilege deployer policy for the Terraform in `envs/prod`."
+- "What IAM permissions does our GitHub Actions role need to run this Terraform?"
+- "Check whether `iam/deployer.json` is enough for this module, and what it grants that
+  we don't need."
+- "We're upgrading hashicorp/aws to 6.80; how does the deployer policy change?"
+
+The skill gets every permission from the MCP server, never from the model's own
+knowledge. If the server isn't available, it stops and explains how to set it up. It
+only runs `terraform plan` and `terraform show` (asking first, since a plan uses your AWS
+credentials), never `apply` or `destroy`. It writes `deployer-policy/<name>.json` plus a
+`README.md` listing items to review, resources not covered and how to regenerate.
+
+**Other agents.** The skill is a standard `SKILL.md`
+([plugins/deppolicy/skills/generate-deployer-policy](plugins/deppolicy/skills/generate-deployer-policy)).
+For agents that support Agent Skills (or Claude Code without the plugin), copy that
+directory into the agent's skills directory (for Claude Code, `~/.claude/skills/` or
+`.claude/skills/` in a repository) and register the MCP server as `deppolicy` as
+described below. The tool names in its `allowed-tools` only match the plugin, so the
+agent will ask before each tool call instead of pre-approving them.
 
 ## MCP client configuration
 
@@ -60,6 +107,8 @@ deppolicy-mcp --db /absolute/path/to/deppolicy.sqlite
 
 - Always give the database as an absolute path. You can also set it through
   `DEPPOLICY_DB` in the server's `env` instead of `--db`.
+- Add `--fetch-if-missing` to download the published database on first start when the
+  `--db` file does not exist (the Claude Code plugin in `plugins/deppolicy` does this).
 - Desktop and IDE apps often do not inherit your shell's `PATH`: use the binary's
   absolute path (`which deppolicy-mcp`, usually `~/.local/bin/deppolicy-mcp` after
   `uv tool install`).
@@ -127,7 +176,7 @@ path is wrong.
 | `list_providers` | Providers and releases in the database |
 | `get_resource_permissions` | IAM actions a resource type needs for plan, apply or destroy |
 | `explain_permission` | Why an action is needed: arguments, SDK calls with source locations, provenance |
-| `generate_policy` | Least-privilege deployer policy from resource types, a `terraform show -json` plan or HCL |
+| `generate_policy` | Least-privilege deployer policy from resource types, a `terraform show -json` plan or HCL (inline or by path) |
 | `check_policy_coverage` | Missing, denied, over-scoped and excess permissions in an existing policy |
 | `diff_provider_versions` | Permission changes between two provider releases |
 
@@ -137,6 +186,24 @@ phase that opens them), `list.aws_instance` for list resources used by `terrafor
 (reads) and `action.aws_lambda_invoke` for actions (needed during apply only).
 `terraform show -json` plans omit ephemeral resources and do not cover actions or list
 resources, so pass the configuration as `hcl` too when generating a policy from a plan.
+With a plan, the configuration only adds those blocks; the plan's own resources keep their
+evaluated values.
+
+Both tools also cover what Terraform itself needs (`terraform_access`, on by default).
+That means the S3 state backend (bucket, state key and workspace states, `.tflock` or
+DynamoDB lock table, KMS key), read from the configuration's `backend "s3"` block and
+from `.terraform/terraform.tfstate` after `terraform init`. It also means `sts:AssumeRole`
+for `assume_role` in `provider "aws"` and backend blocks. These go to different
+principals, so `generate_policy` emits them as separate policies (`deployer-backend`,
+`deployer-assume-role`), each with `attach_to` resolved in `principals`. With no
+`assume_role`, all of them go on the identity that runs Terraform.
+
+`generate_policy` and `check_policy_coverage` can read their inputs from disk instead of
+taking them inline, which keeps large plans out of the agent's context: `plan_path` is a
+file holding `terraform show -json` output, and `hcl_dir` is a module directory whose
+`*.tf` and `*.tfquery.hcl` files are read, following local module sources (`./`, `../`).
+Remote modules are not read (a warning names them), so use a plan to cover them. Use
+absolute paths: relative paths resolve against the server's working directory.
 
 ## Getting a local database
 

@@ -54,6 +54,49 @@ def test_server_exits_when_db_missing(tmp_path, capsys):
     assert "fetch-db" in capsys.readouterr().err
 
 
+def test_server_fetches_missing_db(tmp_path, db_path, capsys, monkeypatch):
+    """--fetch-if-missing downloads the database before serving; nothing goes to stdout,
+    which carries the MCP protocol."""
+    import shutil
+
+    from iac_deployer_policy import fetch
+
+    target = tmp_path / "sub" / "deppolicy.sqlite"
+    fetched = []
+
+    def fake_fetch(path):
+        fetched.append(path)
+        path.parent.mkdir(parents=True)
+        shutil.copy(db_path, path)
+        return fetch.FetchResult(path, "aws-db-v6.0.0", "6.0.0", True, "downloaded")
+
+    served = []
+    monkeypatch.setattr(fetch, "fetch_db", fake_fetch)
+    monkeypatch.setattr(
+        server.FastMCP, "run", lambda self, transport: served.append(transport), raising=True
+    )
+    assert server.main(["--db", str(target), "--fetch-if-missing"]) == 0
+    assert (fetched, served) == ([target], ["stdio"])
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "not found; downloading" in err and "downloaded" in err
+
+    fetched.clear()
+    assert server.main(["--db", str(target), "--fetch-if-missing"]) == 0
+    assert fetched == []  # present: not downloaded again
+
+
+def test_server_fetch_failure(tmp_path, capsys, monkeypatch):
+    from iac_deployer_policy import fetch
+
+    def failing(path):
+        raise fetch.FetchError("no network")
+
+    monkeypatch.setattr(fetch, "fetch_db", failing)
+    assert server.main(["--db", str(tmp_path / "x.sqlite"), "--fetch-if-missing"]) == 1
+    assert "cannot download the database: no network" in capsys.readouterr().err
+
+
 async def _list_tools(mcp):
     async with Client(mcp) as client:
         return await client.list_tools()

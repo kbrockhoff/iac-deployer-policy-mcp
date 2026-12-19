@@ -1,0 +1,32 @@
+{
+  "name": "deppolicy",
+  "displayName": "Terraform deployer policy",
+  "version": "0.1.0",
+  "description": "Least-privilege AWS IAM policies for the role that runs Terraform: a skill that generates, checks and updates deployer policies, backed by the iac-deployer-policy MCP server.",
+  "author": {
+    "name": "Kevin Brockhoff",
+    "url": "https://github.com/kbrockhoff"
+  },
+  "homepage": "https://github.com/kbrockhoff/iac-deployer-policy-mcp",
+  "repository": "https://github.com/kbrockhoff/iac-deployer-policy-mcp",
+  "license": "Apache-2.0",
+  "keywords": [
+    "terraform",
+    "aws",
+    "iam",
+    "least-privilege",
+    "deployer",
+    "ci-cd",
+    "mcp"
+  ],
+  "network": {
+    "hosts": [
+      "pypi.org",
+      "files.pythonhosted.org",
+      "api.github.com",
+      "github.com",
+      "release-assets.githubusercontent.com",
+      "objects.githubusercontent.com"
+    ]
+  }
+}

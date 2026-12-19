@@ -1,0 +1,76 @@
+# deppolicy Claude Code plugin
+
+Bundles the `generate-deployer-policy` skill with the `deppolicy` MCP server
+([iac-deployer-policy-mcp](https://github.com/kbrockhoff/iac-deployer-policy-mcp)), so
+Claude Code can generate, check and update least-privilege IAM policies for the role
+that runs Terraform.
+
+## Install
+
+```
+/plugin install deppolicy --marketplace kbrockhoff/iac-deployer-policy-mcp
+```
+
+On Claude Code before 2.1.275, add the marketplace first:
+
+```bash
+claude plugin marketplace add kbrockhoff/iac-deployer-policy-mcp
+claude plugin install deppolicy@iac-deployer-policy-mcp
+```
+
+## Requirements
+
+- [uv](https://docs.astral.sh/uv/) on the `PATH` Claude Code starts with: the server
+  runs through `uvx --from 'iac-deployer-policy-mcp>=0.2.0' deppolicy-mcp`.
+- Network access to GitHub on first start: the server downloads the published
+  permissions database (about 9 MB) into the plugin's data directory
+  (`~/.claude/plugins/data/<plugin id>/deppolicy.sqlite`), which persists across plugin
+  updates. No AWS credentials are needed by the server.
+
+## Contents
+
+| Path | Purpose |
+|---|---|
+| `.claude-plugin/plugin.json` | Plugin manifest |
+| `.mcp.json` | Starts the `deppolicy` MCP server (tools `mcp__plugin_deppolicy_deppolicy__*`) |
+| `skills/generate-deployer-policy/` | The skill: workflow, setup help and output layout |
+
+## Updating the database
+
+The database is downloaded once. To pick up a newer hashicorp/aws release, refresh it in
+place (with Claude Code closed or the plugin disabled):
+
+```bash
+uvx --from iac-deployer-policy-mcp deppolicy-ingest fetch-db \
+  --db ~/.claude/plugins/data/<plugin id>/deppolicy.sqlite
+```
+
+## Validate
+
+```bash
+claude plugin validate plugins/deppolicy --strict   # also run by CI
+```
+
+## Evals
+
+`evals/` holds a `claude plugin eval` suite for the skill: generating and verifying
+policies for a module (`generate-from-module`), checking an existing policy
+(`check-existing-policy`), stopping with setup steps when the server is missing
+(`server-missing`), and not triggering for a Lambda execution role or CloudFormation
+(`no-trigger-*`). The MCP tools are mocked with real tool results for `evals/_module`,
+so no database or published package is needed. Runs make model calls on your account
+(about $0.90 for one run of each case; the default 3 runs with a no-plugin baseline
+cost about $5):
+
+```bash
+cd plugins/deppolicy
+claude plugin eval . --scaffold --allow-tools Write --no-publish
+claude plugin eval . --runs 1 --ablation none --scaffold --allow-tools Write --no-publish  # quick
+```
+
+After changing `evals/_module` or the tools' output, regenerate the mocks and scaffolds
+against a real database (`tests/test_plugin.py` fails when they are stale):
+
+```bash
+DEPPOLICY_DB=/path/to/deppolicy.sqlite uv run python plugins/deppolicy/evals/_tools/regenerate.py
+```
