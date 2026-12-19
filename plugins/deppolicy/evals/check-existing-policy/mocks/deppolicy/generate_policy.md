@@ -15,7 +15,7 @@ type: fixed
     "destroy"
    ],
    "attach_to": "provider",
-   "size": 1827,
+   "size": 1447,
    "document": {
     "Version": "2012-10-17",
     "Statement": [
@@ -73,7 +73,10 @@ type: fixed
        "s3:GetBucketCORS",
        "s3:GetBucketPolicy",
        "s3:ListBucket",
-       "s3:ListBucketVersions"
+       "s3:ListBucketVersions",
+       "s3:ListTagsForResource",
+       "s3:TagResource",
+       "s3:UntagResource"
       ],
       "Resource": [
        "arn:aws:s3:::*",
@@ -84,27 +87,10 @@ type: fixed
      {
       "Effect": "Allow",
       "Action": [
-       "s3:ListTagsForResource",
-       "s3:TagResource",
-       "s3:UntagResource"
-      ],
-      "Resource": [
-       "arn:aws:s3:::*",
-       "arn:aws:s3:us-east-1:123456789012:access-grants/default",
-       "arn:aws:s3:us-east-1:123456789012:access-grants/default/grant/*",
-       "arn:aws:s3:us-east-1:123456789012:access-grants/default/location/*",
-       "arn:aws:s3:us-east-1:123456789012:accesspoint/*",
-       "arn:aws:s3:us-east-1:123456789012:storage-lens-group/*"
-      ],
-      "Sid": "Deployer005"
-     },
-     {
-      "Effect": "Allow",
-      "Action": [
        "s3express:GetLifecycleConfiguration"
       ],
       "Resource": "arn:aws:s3express:us-east-1:123456789012:bucket/*",
-      "Sid": "Deployer006"
+      "Sid": "Deployer005"
      }
     ]
    }

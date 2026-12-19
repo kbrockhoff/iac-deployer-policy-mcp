@@ -130,7 +130,9 @@ def test_analyzer_gets_absolute_paths(monkeypatch, tmp_path):
         out.write_text("{}")
 
     monkeypatch.setattr(sa, "_run", run)
-    monkeypatch.setattr(sa, "analyzer_command", lambda: (["tfsdkcalls"], tmp_path / "analyzer"))
+    monkeypatch.setattr(
+        sa, "analyzer_command", lambda cache_dir=None: (["tfsdkcalls"], tmp_path / "analyzer")
+    )
     monkeypatch.chdir(tmp_path)
     sa.run_analyzer("src", Release(V1), Path("cache/src/provider"), Path("cache/out.json"))
     [args] = seen

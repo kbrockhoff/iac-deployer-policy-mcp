@@ -25,7 +25,8 @@ claude plugin install deppolicy@iac-deployer-policy-mcp
 - Network access to GitHub on first start: the server downloads the published
   permissions database (about 9 MB) into the plugin's data directory
   (`~/.claude/plugins/data/<plugin id>/deppolicy.sqlite`), which persists across plugin
-  updates. No AWS credentials are needed by the server.
+  updates, and checks for a newer one weekly. No AWS credentials are needed by the
+  server.
 
 ## Contents
 
@@ -37,8 +38,10 @@ claude plugin install deppolicy@iac-deployer-policy-mcp
 
 ## Updating the database
 
-The database is downloaded once. To pick up a newer hashicorp/aws release, refresh it in
-place (with Claude Code closed or the plugin disabled):
+The server starts with `--refresh-days 7`: when the database hasn't been checked for a
+week, it looks for a newer published release at startup (10-second network timeout) and
+downloads it if there is one. When offline it says so on stderr and uses the existing
+database, retrying at the next start. To refresh right away:
 
 ```bash
 uvx --from iac-deployer-policy-mcp deppolicy-ingest fetch-db \

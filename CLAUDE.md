@@ -76,6 +76,7 @@ uv run deppolicy-ingest run aws --sdk-calls calls.json  # ...using existing anal
 uv run deppolicy-ingest run aws --diff-out changes.md  # ...and write the permission diff
 uv run deppolicy-ingest diff 6.74.0 [6.75.0] [--format json]  # diff two ingested releases
 uv run deppolicy-ingest run aws --catalog-only  # AWS action catalog only
+uv run deppolicy-ingest fetch-analyzer  # prebuilt tfsdkcalls for PyPI installs (no Go)
 ```
 
 Empirical capture runs a fixture from `fixtures/terraform/` against the active AWS
@@ -163,7 +164,8 @@ The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
   for provider/backend `assume_role`, as separate policy sections (`deployer-backend`,
   `deployer-assume-role`) with an `attach_to` principal hint.
 - `server.py` — `deppolicy-mcp`, a FastMCP stdio server over a read-only store.
-  `--fetch-if-missing` downloads the published database on first start.
+  `--fetch-if-missing` downloads the published database on first start;
+  `--refresh-days N` re-checks for a newer release at startup (non-fatal when offline).
 - `plugins/deppolicy/` — Claude Code plugin (listed in `.claude-plugin/marketplace.json`):
   `.mcp.json` runs the server via `uvx` with its database in `${CLAUDE_PLUGIN_DATA}`, and
   `skills/generate-deployer-policy/` is the agent skill (MCP-only: it never writes IAM

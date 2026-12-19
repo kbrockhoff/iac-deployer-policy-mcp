@@ -375,8 +375,48 @@ def build_parser() -> argparse.ArgumentParser:
         help="Download the latest published database first when the database file does "
         "not exist (as 'deppolicy-ingest fetch-db' does).",
     )
+    parser.add_argument(
+        "--refresh-days",
+        type=float,
+        default=None,
+        metavar="N",
+        help="When the database was last checked more than N days ago, download a newer "
+        "published release if there is one. Failures (e.g. offline) are reported on "
+        "stderr and the existing database is used.",
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
+
+
+REFRESH_TIMEOUT_S = 10
+"""Network timeout for the startup refresh check, which must not stall the server."""
+
+
+def _checked_stamp(db_path: Path) -> Path:
+    return db_path.with_name(db_path.name + ".checked")
+
+
+def _refresh(db_path: Path, days: float) -> None:
+    """Replace the database with a newer published release when the last check is older
+    than `days`. Never fails: the server starts on the existing database regardless."""
+    import time
+
+    from iac_deployer_policy.fetch import fetch_db
+
+    stamp = _checked_stamp(db_path)
+    last = (stamp if stamp.exists() else db_path).stat().st_mtime
+    if time.time() - last < days * 86400:
+        return
+    try:
+        result = fetch_db(db_path, timeout=REFRESH_TIMEOUT_S)
+    except (RuntimeError, ValueError, OSError) as exc:
+        print(f"deppolicy-mcp: database refresh skipped: {exc}", file=sys.stderr)
+        return
+    print(f"deppolicy-mcp: {result.message}", file=sys.stderr)
+    try:
+        stamp.touch()
+    except OSError as exc:
+        print(f"deppolicy-mcp: cannot record the refresh check: {exc}", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -391,6 +431,9 @@ def main(argv: list[str] | None = None) -> int:
         except (RuntimeError, ValueError, OSError) as exc:
             print(f"deppolicy-mcp: cannot download the database: {exc}", file=sys.stderr)
             return 1
+        _checked_stamp(db_path).touch()
+    elif args.refresh_days is not None and db_path.exists():
+        _refresh(db_path, args.refresh_days)
     try:
         conn = connect(db_path, read_only=True)
     except SchemaVersionError as exc:

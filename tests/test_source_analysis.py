@@ -155,10 +155,16 @@ def test_analyzer_command_from_source_tree(monkeypatch):
 
 
 def test_analyzer_unavailable(monkeypatch, tmp_path):
+    from iac_deployer_policy.ingest.aws import analyzer_download
+
+    def no_release(cache_dir):
+        raise analyzer_download.AnalyzerDownloadError("no release v9.9.9")
+
     monkeypatch.delenv(sa.ANALYZER_ENV_VAR, raising=False)
     monkeypatch.setattr(sa, "_ANALYZER_DIR", tmp_path / "nowhere")
-    with pytest.raises(sa.SourceAnalysisError, match="--sdk-calls"):
-        sa.analyzer_command()
+    monkeypatch.setattr(analyzer_download, "ensure_analyzer", no_release)
+    with pytest.raises(sa.SourceAnalysisError, match=r"no release v9\.9\.9.*--sdk-calls"):
+        sa.analyzer_command(tmp_path)
 
 
 # -- ingest and reconciliation -----------------------------------------------------------

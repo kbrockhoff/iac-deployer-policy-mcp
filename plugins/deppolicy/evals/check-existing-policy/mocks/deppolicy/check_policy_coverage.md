@@ -187,11 +187,7 @@ type: fixed
    ],
    "missing_resources": [
     "arn:aws:s3:::*",
-    "arn:aws:s3:us-east-1:123456789012:access-grants/default",
-    "arn:aws:s3:us-east-1:123456789012:access-grants/default/grant/*",
-    "arn:aws:s3:us-east-1:123456789012:access-grants/default/location/*",
-    "arn:aws:s3:us-east-1:123456789012:accesspoint/*",
-    "arn:aws:s3:us-east-1:123456789012:storage-lens-group/*"
+    "arn:aws:s3:us-east-1:123456789012:accesspoint/*"
    ]
   },
   {
@@ -206,11 +202,7 @@ type: fixed
    ],
    "missing_resources": [
     "arn:aws:s3:::*",
-    "arn:aws:s3:us-east-1:123456789012:access-grants/default",
-    "arn:aws:s3:us-east-1:123456789012:access-grants/default/grant/*",
-    "arn:aws:s3:us-east-1:123456789012:access-grants/default/location/*",
-    "arn:aws:s3:us-east-1:123456789012:accesspoint/*",
-    "arn:aws:s3:us-east-1:123456789012:storage-lens-group/*"
+    "arn:aws:s3:us-east-1:123456789012:accesspoint/*"
    ]
   },
   {

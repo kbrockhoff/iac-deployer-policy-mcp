@@ -71,8 +71,8 @@ claude plugin install deppolicy@iac-deployer-policy-mcp
 The plugin needs [uv](https://docs.astral.sh/uv/) on the `PATH` Claude Code starts with.
 It runs the server through `uvx`, and on first start downloads the published database
 (about 9 MB) into the plugin's data directory, so no separate install or `fetch-db` is
-needed. See [plugins/deppolicy/README.md](plugins/deppolicy/README.md) for updating that
-database.
+needed. It checks for a newer database weekly; see
+[plugins/deppolicy/README.md](plugins/deppolicy/README.md).
 
 Example prompts:
 
@@ -108,7 +108,9 @@ deppolicy-mcp --db /absolute/path/to/deppolicy.sqlite
 - Always give the database as an absolute path. You can also set it through
   `DEPPOLICY_DB` in the server's `env` instead of `--db`.
 - Add `--fetch-if-missing` to download the published database on first start when the
-  `--db` file does not exist (the Claude Code plugin in `plugins/deppolicy` does this).
+  `--db` file does not exist, and `--refresh-days N` to check for a newer published
+  release at startup once every N days (offline, the existing database is used). The
+  Claude Code plugin in `plugins/deppolicy` uses both, with a weekly check.
 - Desktop and IDE apps often do not inherit your shell's `PATH`: use the binary's
   absolute path (`which deppolicy-mcp`, usually `~/.local/bin/deppolicy-mcp` after
   `uv tool install`).
@@ -224,8 +226,12 @@ deppolicy-ingest fetch-db --force            # replace even if that release is a
 
 ### Build it yourself from source
 
-Requires Terraform, git and Go on `PATH` (Go is not needed when `$DEPPOLICY_ANALYZER`
-points at a `tfsdkcalls` binary from a GitHub release):
+Requires Terraform and git on `PATH`. The Go analyzer (`tfsdkcalls`) is found in this
+order: `$DEPPOLICY_ANALYZER` (a binary path); `go run` from a source checkout with Go
+installed; otherwise the prebuilt binary for your installed version, downloaded from its
+GitHub release (linux/darwin, amd64/arm64), checked against the release checksums and
+cached under `~/.cache/deppolicy/bin`. `deppolicy-ingest fetch-analyzer` downloads it
+ahead of time.
 
 ```bash
 deppolicy-ingest init-db --db ./deppolicy.sqlite

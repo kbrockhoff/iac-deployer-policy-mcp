@@ -145,6 +145,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Accept a release without a SHA-256 checksum asset.",
     )
 
+    analyzer = commands.add_parser(
+        "fetch-analyzer",
+        help="Download the tfsdkcalls analyzer binary for this version into the cache "
+        "(done automatically by 'run' when there is no Go source tree).",
+    )
+    analyzer.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=None,
+        help="Cache directory (default: $XDG_CACHE_HOME/deppolicy or ~/.cache/deppolicy).",
+    )
+    analyzer.add_argument(
+        "--repo", default=None, help="GitHub repository publishing the releases (owner/name)."
+    )
     diff = commands.add_parser(
         "diff", help="Permission changes between two ingested provider releases."
     )
@@ -303,8 +317,25 @@ def _capture_main(args: argparse.Namespace, db_path: Path) -> int:
     return 0
 
 
+def _fetch_analyzer_main(args: argparse.Namespace) -> int:
+    from iac_deployer_policy.ingest.aws.analyzer_download import (
+        AnalyzerDownloadError,
+        ensure_analyzer,
+    )
+
+    try:
+        path = ensure_analyzer(args.cache_dir or default_cache_dir(), repo=args.repo)
+    except AnalyzerDownloadError as exc:
+        print(f"deppolicy-ingest: {exc}", file=sys.stderr)
+        return 1
+    print(path)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "fetch-analyzer":
+        return _fetch_analyzer_main(args)
     db_path = args.db or default_db_path()
     if args.command in ("capture", "capture-log"):
         return _capture_main(args, db_path)

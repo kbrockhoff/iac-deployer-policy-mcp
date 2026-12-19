@@ -605,3 +605,31 @@ def test_hcl_with_plan_adds_only_planless_blocks(store, tmp_path, as_dir):
     assert result["review"] == []
     assert [t["resource_type"] for t in result["resource_types"]] == ["aws_instance"]
     assert not any("omits ephemeral" in w or "not a local" in w for w in result["warnings"])
+
+
+# -- tagging scope (deppolicy-mwp) ------------------------------------------------------------
+
+
+def _perm(action, *arns):
+    return pol.Permission(action, Operation.CREATE, "", tuple(arns), (), ("source_analysis",))
+
+
+def test_tagging_actions_scoped_to_the_resource_types_own_arns():
+    volume = "arn:${Partition}:ec2:${Region}:${Account}:volume/${VolumeId}"
+    instance = "arn:${Partition}:ec2:${Region}:${Account}:instance/${InstanceId}"
+    every = [f"arn:${{Partition}}:ec2:${{Region}}:${{Account}}:thing{i}/x" for i in range(100)]
+    perms = [
+        _perm("ec2:CreateVolume", volume),
+        _perm("ec2:DescribeVolumes", "*"),
+        _perm("ec2:CreateTags", *every, volume, instance),
+        _perm("ec2:DescribeTags", "*"),
+    ]
+    narrowed = {p.action: p.arn_patterns for p in pol._narrow_tagging(perms)}
+    assert narrowed["ec2:CreateTags"] == (volume,)
+    assert narrowed["ec2:DescribeTags"] == ("*",)
+    assert narrowed["ec2:CreateVolume"] == (volume,)
+
+
+def test_tagging_kept_whole_without_overlap():
+    tags = _perm("ec2:CreateTags", "arn:a/1", "arn:a/2")
+    assert pol._narrow_tagging([tags, _perm("ec2:Describe", "*")])[0] == tags

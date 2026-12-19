@@ -12,7 +12,7 @@ Output is deterministic: the same inputs and database give byte-identical polici
 import json
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -609,7 +609,7 @@ def _build(
             unknown_types.append(label)
             continue
         included = 0
-        for p in perms:
+        for p in _narrow_tagging(perms):
             if not _include(p, usage, include_conditional):
                 continue
             resources, note = _resources(p, usage, scope)
@@ -761,6 +761,35 @@ def generate_policy(store: PermissionStore, **options: Any) -> dict[str, Any]:
         "unknown_resource_types": meta["unknown_resource_types"],
         "warnings": sorted(warnings),
     }
+
+
+_TAGGING = re.compile(r"Tag", re.IGNORECASE)
+
+
+def _narrow_tagging(perms: list[Permission]) -> list[Permission]:
+    """Scope generic tagging actions to the resources this resource type touches.
+
+    Actions like ec2:CreateTags or rds:AddTagsToResource list every taggable resource
+    type of their service (106 ARN patterns for EC2), which bloats and splits policies.
+    A resource type can only tag what it otherwise works on, so keep the patterns its
+    non-tagging actions also target (aws_ebs_volume: volume; aws_instance: instance,
+    volume, network-interface... from RunInstances). If nothing overlaps, keep them all.
+    """
+    home = {
+        a
+        for p in perms
+        if not _TAGGING.search(p.action.partition(":")[2])
+        for a in p.arn_patterns
+        if a != "*"
+    }
+    out = []
+    for p in perms:
+        if _TAGGING.search(p.action.partition(":")[2]) and len(p.arn_patterns) > 1:
+            narrowed = tuple(a for a in p.arn_patterns if a in home)
+            if narrowed:
+                p = replace(p, arn_patterns=narrowed)
+        out.append(p)
+    return out
 
 
 def _aws_owned(provider: str):
