@@ -1,0 +1,76 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01MA7XGEKR5JJT5YTKXSD2HDN0",
+  "session_id": "01993b1d-9328-42a8-8e74-c54e436b59ed",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-19T19:47:23.426226Z",
+  "branch": "feat/mvp-bugs",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "README.md",
+    "plugins/deppolicy/.mcp.json",
+    "plugins/deppolicy/README.md",
+    "plugins/deppolicy/evals/check-existing-policy/mocks/deppolicy/check_policy_coverage.md",
+    "plugins/deppolicy/evals/check-existing-policy/mocks/deppolicy/generate_policy.md",
+    "plugins/deppolicy/evals/generate-from-module/mocks/deppolicy/generate_policy.md",
+    "src/iac_deployer_policy/fetch.py",
+    "src/iac_deployer_policy/ingest/aws/analyzer_download.py",
+    "src/iac_deployer_policy/ingest/aws/source_analysis.py",
+    "src/iac_deployer_policy/ingest/cli.py",
+    "src/iac_deployer_policy/policy.py",
+    "src/iac_deployer_policy/server.py",
+    "tests/test_analyzer_download.py",
+    "tests/test_cli.py",
+    "tests/test_policy.py",
+    "tests/test_review_fixes.py",
+    "tests/test_source_analysis.py"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "56e7d8b2ec8e",
+  "checkpoint_transcript_start": 1296,
+  "transcript_lines_at_start": 1296,
+  "compact_transcript_start": 160,
+  "token_usage": {
+    "input_tokens": 102,
+    "cache_creation_tokens": 60553,
+    "cache_read_tokens": 14637646,
+    "output_tokens": 35265,
+    "api_call_count": 51
+  },
+  "session_token_usage": {
+    "input_tokens": 366,
+    "cache_creation_tokens": 287919,
+    "cache_read_tokens": 33370195,
+    "output_tokens": 160192,
+    "api_call_count": 183,
+    "subagent_tokens": {
+      "input_tokens": 22,
+      "cache_creation_tokens": 129403,
+      "cache_read_tokens": 352790,
+      "output_tokens": 13683,
+      "api_call_count": 10
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 56,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 56,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 13
+  }
+}
