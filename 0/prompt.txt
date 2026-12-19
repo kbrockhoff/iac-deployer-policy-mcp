@@ -1,0 +1,5 @@
+analyze pr comments, if valid create bd bug and fix, else resolve
+
+---
+
+commit and push, resolve the threads
