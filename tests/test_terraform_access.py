@@ -155,7 +155,7 @@ def test_backend_role_and_role_chaining(store):
         "sts:AssumeRole": sorted([ROLE, "arn:aws:iam::111111111111:role/state"])
     }
     assert result["principals"] == {
-        "provider": [ROLE],
+        "provider": ["arn:aws:iam::222222222222:role/next"],  # the role that runs it
         "backend": ["arn:aws:iam::111111111111:role/state"],
         "caller": ["caller"],
     }
@@ -234,3 +234,75 @@ def test_wide_grant_needed_elsewhere_is_not_over_scoped():
         }
     )
     assert "granted_on_broader_resources" not in coverage._evaluate(narrow, statements, needed)
+
+
+def test_web_identity_role_is_the_principal(store):
+    hcl = (
+        'terraform {\n  backend "s3" {\n    bucket = "b"\n    key = "k"\n'
+        "    assume_role_with_web_identity {\n"
+        '      role_arn = "arn:aws:iam::111111111111:role/state"\n    }\n  }\n}\n'
+        'provider "aws" {\n  assume_role_with_web_identity {\n'
+        f'    role_arn = "{ROLE}"\n    web_identity_token_file = "/tmp/t"\n  }}\n}}\n' + RESOURCE
+    )
+    result = pol.generate_policy(store, hcl=hcl)
+    assert result["principals"]["provider"] == [ROLE]
+    assert result["principals"]["backend"] == ["arn:aws:iam::111111111111:role/state"]
+    # Web identity needs no identity-policy grant.
+    assert "deployer-assume-role" not in [p["name"] for p in result["policies"]]
+
+
+@pytest.mark.parametrize(
+    ("prefix", "workspaces"),
+    [
+        (None, "arn:aws:s3:::b/env:/*/k"),
+        ('"states"', "arn:aws:s3:::b/states/*/k"),
+        ('""', "arn:aws:s3:::b/*/k"),
+        ("var.prefix", "arn:aws:s3:::b/*/k"),
+    ],
+)
+def test_workspace_key_prefix(store, prefix, workspaces):
+    body = 'bucket = "b"\nkey = "k"' + (f"\nworkspace_key_prefix = {prefix}" if prefix else "")
+    result = pol.generate_policy(store, hcl=backend(body))
+    assert grants(result, "deployer-backend")["s3:GetObject"] == sorted(
+        ["arn:aws:s3:::b/k", workspaces]
+    )
+
+
+def test_module_provider_assume_role_warns(store):
+    from test_policy import plan
+
+    doc = plan({"address": "aws_iam_role.r"})
+    doc["configuration"]["provider_config"] = {
+        "module.m:aws": {
+            "name": "aws",
+            "full_name": "registry.terraform.io/hashicorp/aws",
+            "expressions": {"assume_role": [{"role_arn": {"constant_value": ROLE}}]},
+        }
+    }
+    result = pol.generate_policy(store, plan_json=doc)
+    assert any("provider module.m:aws" in w for w in result["warnings"])
+    assert result["principals"]["provider"] == ["caller"]
+
+
+def test_conditional_requirement_does_not_justify_unconditional_wide_grant():
+    literal = pol.Grant("kms:Decrypt", {}, {"arn:aws:kms:us-east-1:1:key/known"})
+    conditional = pol.Grant(
+        "kms:Decrypt",
+        {"StringLike": {"kms:ViaService": ["ec2.*.amazonaws.com"]}},
+        {"arn:aws:kms:us-east-1:1:key/*"},
+    )
+    statements = coverage.parse_policies(
+        {
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": "kms:Decrypt",
+                    "Resource": "arn:aws:kms:us-east-1:1:key/*",
+                }
+            ]
+        }
+    )
+    justified = coverage._justifying_resources([literal, conditional])
+    assert justified[0] == literal.resources
+    result = coverage._evaluate(literal, statements, justified[0])
+    assert "granted_on_broader_resources" in result

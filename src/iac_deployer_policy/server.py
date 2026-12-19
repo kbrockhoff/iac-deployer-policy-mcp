@@ -431,7 +431,10 @@ def main(argv: list[str] | None = None) -> int:
         except (RuntimeError, ValueError, OSError) as exc:
             print(f"deppolicy-mcp: cannot download the database: {exc}", file=sys.stderr)
             return 1
-        _checked_stamp(db_path).touch()
+        try:
+            _checked_stamp(db_path).touch()
+        except OSError as exc:
+            print(f"deppolicy-mcp: cannot record the refresh check: {exc}", file=sys.stderr)
     elif args.refresh_days is not None and db_path.exists():
         _refresh(db_path, args.refresh_days)
     try:

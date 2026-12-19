@@ -238,3 +238,21 @@ def test_cli_fetch_then_serve(github, blobs, tmp_path, capsys):
     assert providers[0]["latest_version"] == "6.1.0"
     assert cli.main(["fetch-db", "--db", str(db), "--version", "6.0"]) == 1
     assert "deppolicy-ingest:" in capsys.readouterr().err
+
+
+def test_incomplete_read_is_a_fetch_error(monkeypatch):
+    import http.client
+
+    class Truncated:
+        def read(self):
+            raise http.client.IncompleteRead(b"short", 5)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(fetch.urllib.request, "urlopen", lambda request, timeout: Truncated())
+    with pytest.raises(fetch.FetchError, match="IncompleteRead"):
+        fetch._open("https://example.invalid/x", {})

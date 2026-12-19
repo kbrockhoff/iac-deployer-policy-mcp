@@ -64,17 +64,24 @@ def analyzer_command(cache_dir: Path | None = None) -> tuple[list[str], Path | N
         ensure_analyzer,
     )
 
+    if not shutil.which("go"):
+        # Even the prebuilt binary type-checks the provider with go/packages, which runs
+        # the go command (and downloads the provider's modules).
+        raise SourceAnalysisError(
+            "the SDK call analyzer needs Go on PATH (https://go.dev/dl/), also with the "
+            "prebuilt binary; or pass --sdk-calls FILE"
+        )
     binary = os.environ.get(ANALYZER_ENV_VAR)
     if binary:
         return [binary], None
-    if (_ANALYZER_DIR / "go.mod").exists() and shutil.which("go"):
+    if (_ANALYZER_DIR / "go.mod").exists():
         return ["go", "run", "./cmd/tfsdkcalls"], _ANALYZER_DIR
     try:
         return [str(ensure_analyzer(cache_dir or default_cache_dir()))], None
     except AnalyzerDownloadError as exc:
         raise SourceAnalysisError(
             f"cannot run the SDK call analyzer: {exc}. Set ${ANALYZER_ENV_VAR} to a tfsdkcalls "
-            "binary, install Go and run from a source checkout, or pass --sdk-calls FILE"
+            "binary, run from a source checkout, or pass --sdk-calls FILE"
         ) from None
 
 

@@ -76,7 +76,7 @@ uv run deppolicy-ingest run aws --sdk-calls calls.json  # ...using existing anal
 uv run deppolicy-ingest run aws --diff-out changes.md  # ...and write the permission diff
 uv run deppolicy-ingest diff 6.74.0 [6.75.0] [--format json]  # diff two ingested releases
 uv run deppolicy-ingest run aws --catalog-only  # AWS action catalog only
-uv run deppolicy-ingest fetch-analyzer  # prebuilt tfsdkcalls for PyPI installs (no Go)
+uv run deppolicy-ingest fetch-analyzer  # prebuilt tfsdkcalls for PyPI installs (still needs Go to run)
 ```
 
 Empirical capture runs a fixture from `fixtures/terraform/` against the active AWS

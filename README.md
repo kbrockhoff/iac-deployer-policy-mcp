@@ -226,12 +226,13 @@ deppolicy-ingest fetch-db --force            # replace even if that release is a
 
 ### Build it yourself from source
 
-Requires Terraform and git on `PATH`. The Go analyzer (`tfsdkcalls`) is found in this
-order: `$DEPPOLICY_ANALYZER` (a binary path); `go run` from a source checkout with Go
-installed; otherwise the prebuilt binary for your installed version, downloaded from its
-GitHub release (linux/darwin, amd64/arm64), checked against the release checksums and
-cached under `~/.cache/deppolicy/bin`. `deppolicy-ingest fetch-analyzer` downloads it
-ahead of time.
+Requires Terraform, git and Go on `PATH`. The analyzer type-checks the provider source
+with the `go` command, so Go is needed even with the prebuilt analyzer binary. The Go
+analyzer (`tfsdkcalls`) is found in this order: `$DEPPOLICY_ANALYZER` (a binary path);
+`go run` from a source checkout; otherwise the prebuilt binary for your installed
+version, downloaded from its GitHub release (linux/darwin, amd64/arm64), checked against
+the release checksums and cached under `~/.cache/deppolicy/bin`, which saves building
+it. `deppolicy-ingest fetch-analyzer` downloads it ahead of time.
 
 ```bash
 deppolicy-ingest init-db --db ./deppolicy.sqlite

@@ -234,7 +234,11 @@ these (the plan's own resources are more precise than their unevaluated HCL)."""
 
 
 def _from_hcl(
-    usages: dict, text: str, source: str | None = None, kinds: frozenset[str] | None = None
+    usages: dict,
+    text: str,
+    source: str | None = None,
+    kinds: frozenset[str] | None = None,
+    address_prefix: str = "",
 ) -> dict[str, Any]:
     """Add the blocks of one HCL document (only `kinds` when given); returns the parsed
     document."""
@@ -258,7 +262,9 @@ def _from_hcl(
                 rtype = _hcl_value(raw_type)
                 usage = _usage(usages, kind, rtype)
                 for raw_name, body in instances.items():
-                    usage.addresses.add(f"{type_label(kind, rtype)}.{_hcl_value(raw_name)}")
+                    usage.addresses.add(
+                        f"{address_prefix}{type_label(kind, rtype)}.{_hcl_value(raw_name)}"
+                    )
                     config = _hcl_value(body)
                     usage.configs.append(config)
                     usage.values.append(config)
@@ -292,13 +298,14 @@ def _from_hcl_dir(
     if not root.is_dir():
         raise PolicyInputError(f"hcl_dir {path!r} is not a directory")
     warnings: list[str] = []
-    seen: set[Path] = set()
-    pending = [(root.resolve(), "")]
+    # (directory, module address prefix, directories of the calls leading here). A
+    # directory called twice is read twice, once per module address; a call back into
+    # one of its own ancestors is a cycle and is skipped.
+    pending: list[tuple[Path, str, frozenset[Path]]] = [(root.resolve(), "", frozenset())]
     while pending:
-        directory, prefix = pending.pop(0)
-        if directory in seen:
+        directory, prefix, ancestors = pending.pop(0)
+        if directory in ancestors:
             continue
-        seen.add(directory)
         files = sorted({f for pattern in HCL_FILE_PATTERNS for f in directory.glob(pattern)})
         if not files:
             warnings.append(f"{prefix or 'hcl_dir'}: no Terraform files in {directory}")
@@ -307,20 +314,28 @@ def _from_hcl_dir(
                 text = file.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as exc:
                 raise PolicyInputError(f"cannot read {file}: {exc}") from None
-            parsed = _from_hcl(usages, text, str(file), kinds)
+            parsed = _from_hcl(usages, text, str(file), kinds, prefix)
             if access is not None and not prefix:
                 access.add_hcl(parsed)
             for entry in parsed.get("module") or []:
                 for raw_name, body in entry.items():
                     name = f"{prefix}module.{_hcl_value(raw_name)}"
                     source = _hcl_value((body or {}).get("source"))
+                    shown = source if isinstance(source, str) else "?"
                     if isinstance(source, str) and source.startswith(("./", "../")):
-                        pending.append(((directory / source).resolve(), f"{name}."))
-                    elif kinds is None:  # with a plan, the plan covers remote modules
+                        pending.append(
+                            ((directory / source).resolve(), f"{name}.", ancestors | {directory})
+                        )
+                    elif kinds is None:
                         warnings.append(
-                            f"{name}: source {source if isinstance(source, str) else '?'} "
-                            "is not a local directory and was not read; pass plan_path "
-                            "to cover it"
+                            f"{name}: source {shown} is not a local directory and was not "
+                            "read; pass plan_path to cover it"
+                        )
+                    else:  # the plan covers its resources, but not these block kinds
+                        warnings.append(
+                            f"{name}: source {shown} is not a local directory; its "
+                            "ephemeral, list and action blocks (not in plans) were not "
+                            "read; pass them as resource_types"
                         )
     if access is not None:
         access.add_init_state(root)

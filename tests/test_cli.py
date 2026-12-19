@@ -86,6 +86,27 @@ def test_server_fetches_missing_db(tmp_path, db_path, capsys, monkeypatch):
     assert fetched == []  # present: not downloaded again
 
 
+def test_server_starts_when_stamp_cannot_be_written(tmp_path, db_path, capsys, monkeypatch):
+    import shutil
+
+    from iac_deployer_policy import fetch
+
+    target = tmp_path / "new" / "deppolicy.sqlite"
+
+    def fake_fetch(path):
+        path.parent.mkdir(parents=True)
+        shutil.copy(db_path, path)
+        return fetch.FetchResult(path, "aws-db-v6.0.0", "6.0.0", True, "downloaded")
+
+    monkeypatch.setattr(fetch, "fetch_db", fake_fetch)
+    # touch() fails: the stamp's directory does not exist.
+    monkeypatch.setattr(server, "_checked_stamp", lambda db: tmp_path / "missing" / "x.checked")
+    served = _serve_without_running(monkeypatch)
+    assert server.main(["--db", str(target), "--fetch-if-missing"]) == 0
+    assert served == ["stdio"]
+    assert "cannot record the refresh check" in capsys.readouterr().err
+
+
 def test_server_fetch_failure(tmp_path, capsys, monkeypatch):
     from iac_deployer_policy import fetch
 

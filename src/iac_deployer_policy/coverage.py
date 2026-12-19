@@ -229,6 +229,17 @@ def _excess(statements: list[Statement], required: set[str], catalog: list[str])
     }
 
 
+def _justifying_resources(grants: list[Grant]) -> list[set[str]]:
+    """For each grant, the resources that justify a wide statement: those of every grant
+    with the same action and conditions. A broad requirement under a condition (e.g.
+    kms:ViaService) never justifies broad unconditional access for another."""
+    pooled: dict[tuple[str, str], set[str]] = {}
+    keys = [(g.action, json.dumps(g.conditions, sort_keys=True)) for g in grants]
+    for key, g in zip(keys, grants, strict=True):
+        pooled.setdefault(key, set()).update(g.resources)
+    return [pooled[key] for key in keys]
+
+
 def check_policy_coverage(store: PermissionStore, policy: Any, **options: Any) -> dict[str, Any]:
     """Compare `policy` (document, JSON string or list of documents) with the permissions
     needed for the given resources. Options are generate_policy's inputs and scoping:
@@ -241,10 +252,8 @@ def check_policy_coverage(store: PermissionStore, policy: Any, **options: Any) -
     # assumed roles) are all required of the policies given.
     grants = [g for _, plan in sorted(plans.items()) for _, g in sorted(plan.grants.items())]
 
-    by_action: dict[str, set[str]] = {}
-    for g in grants:
-        by_action.setdefault(g.action, set()).update(g.resources)
-    results = [_evaluate(g, statements, by_action[g.action]) for g in grants]
+    justified = _justifying_resources(grants)
+    results = [_evaluate(g, statements, justified[i]) for i, g in enumerate(grants)]
     by_status: dict[str, list[dict[str, Any]]] = {}
     for r in results:
         by_status.setdefault(r["status"], []).append(r)

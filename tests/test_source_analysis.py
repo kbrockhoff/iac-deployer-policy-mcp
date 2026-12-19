@@ -154,6 +154,13 @@ def test_analyzer_command_from_source_tree(monkeypatch):
     assert (cwd / "go.mod").exists()
 
 
+def test_analyzer_needs_go_even_prebuilt(monkeypatch):
+    monkeypatch.setenv(sa.ANALYZER_ENV_VAR, "/opt/tfsdkcalls")
+    monkeypatch.setattr(sa.shutil, "which", lambda name: None)
+    with pytest.raises(sa.SourceAnalysisError, match="needs Go on PATH"):
+        sa.analyzer_command()
+
+
 def test_analyzer_unavailable(monkeypatch, tmp_path):
     from iac_deployer_policy.ingest.aws import analyzer_download
 
@@ -161,6 +168,7 @@ def test_analyzer_unavailable(monkeypatch, tmp_path):
         raise analyzer_download.AnalyzerDownloadError("no release v9.9.9")
 
     monkeypatch.delenv(sa.ANALYZER_ENV_VAR, raising=False)
+    monkeypatch.setattr(sa.shutil, "which", lambda name: "/usr/bin/go")
     monkeypatch.setattr(sa, "_ANALYZER_DIR", tmp_path / "nowhere")
     monkeypatch.setattr(analyzer_download, "ensure_analyzer", no_release)
     with pytest.raises(sa.SourceAnalysisError, match=r"no release v9\.9\.9.*--sdk-calls"):

@@ -604,7 +604,17 @@ def test_hcl_with_plan_adds_only_planless_blocks(store, tmp_path, as_dir):
     assert grant(result, "iam:PassRole")["Resource"] == ROLE_ARN
     assert result["review"] == []
     assert [t["resource_type"] for t in result["resource_types"]] == ["aws_instance"]
-    assert not any("omits ephemeral" in w or "not a local" in w for w in result["warnings"])
+    assert not any("omits ephemeral" in w for w in result["warnings"])
+    remote = [w for w in result["warnings"] if "not a local" in w]
+    assert remote == (
+        [
+            "module.remote: source terraform-aws-modules/vpc/aws is not a local directory; "
+            "its ephemeral, list and action blocks (not in plans) were not read; pass them "
+            "as resource_types"
+        ]
+        if as_dir
+        else []  # inline hcl does not follow module calls
+    )
 
 
 # -- tagging scope (deppolicy-mwp) ------------------------------------------------------------
@@ -633,3 +643,23 @@ def test_tagging_actions_scoped_to_the_resource_types_own_arns():
 def test_tagging_kept_whole_without_overlap():
     tags = _perm("ec2:CreateTags", "arn:a/1", "arn:a/2")
     assert pol._narrow_tagging([tags, _perm("ec2:Describe", "*")])[0] == tags
+
+
+def test_hcl_dir_addresses_keep_module_prefixes(store, tmp_path):
+    (tmp_path / "main.tf").write_text(
+        'resource "aws_iam_role" "r" {\n  name = "root"\n}\n'
+        'module "a" {\n  source = "./mod"\n}\n'
+        'module "b" {\n  source = "./mod"\n}\n'
+    )
+    (tmp_path / "mod").mkdir()
+    (tmp_path / "mod" / "main.tf").write_text(
+        'resource "aws_iam_role" "r" {\n  name = "child"\n}\n'
+        'module "loop" {\n  source = "../"\n}\n'  # cycle back to the root
+    )
+    result = pol.generate_policy(store, hcl_dir=str(tmp_path))
+    [role] = [t for t in result["resource_types"] if t["resource_type"] == "aws_iam_role"]
+    assert role["addresses"] == [
+        "aws_iam_role.r",
+        "module.a.aws_iam_role.r",
+        "module.b.aws_iam_role.r",
+    ]

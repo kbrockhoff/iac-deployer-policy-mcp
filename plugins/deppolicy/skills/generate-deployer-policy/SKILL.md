@@ -93,15 +93,17 @@ and list resources. With a plan, the server only adds those blocks from the HCL,
 plan's resolved values still win.
 
 **Making a plan.** It uses the user's AWS credentials for read-only API calls, so ask
-first. Put the files in a temporary directory outside the repository and delete them
-afterwards (plan files can contain secrets):
+first. Put the files in a temporary directory outside the repository. Keep it until
+verification (step 7) and any regeneration are done, since `check_policy_coverage`
+reads the same `plan_path`. Then delete it, also when you stop early or something fails
+(plan files can contain secrets):
 
 ```bash
 tmp=$(mktemp -d)
 terraform -chdir=<root module> plan -input=false -lock=false -out="$tmp/deppolicy.tfplan"
 terraform -chdir=<root module> show -json "$tmp/deppolicy.tfplan" > "$tmp/plan.json"
-# ... call generate_policy with plan_path="$tmp/plan.json" ...
-rm -rf "$tmp"
+# ... generate_policy and check_policy_coverage with plan_path="$tmp/plan.json" ...
+rm -rf "$tmp"   # after step 7, and on every early exit
 ```
 
 If `init` or credentials are missing, offer the `hcl_dir` input instead of fixing the
@@ -174,6 +176,11 @@ The generator's own output checks clean, so expect all of:
 - `summary.sufficient == true` (nothing `missing`, `partial` or `denied`);
 - `summary.conditional == 0`, `summary.over_scoped == 0`, `summary.excess_actions == 0`.
 
+One exception: with `action_wildcards: true`, the wildcards grant actions the
+configuration doesn't need, so `excess_actions` is expected to be non-zero. Report it
+as the excess the user asked for, separate from the verification result, which must
+still be sufficient with no conditional or over-scoped findings.
+
 Anything else means the files don't match what was generated, or the call didn't use
 the same arguments. Report it as a failed run with the summary. Don't patch the files
 and don't claim success. Regenerate (step 5) and verify again instead.
@@ -217,9 +224,14 @@ Some things it can't see or doesn't model:
 
 Statements for these show up as `excess`. Point them out as expected and never
 recommend removing them. Don't write such permissions yourself: tell the user they
-have to be granted separately. If the user's backend statements live on a different
-principal than the resource policy, check each principal's documents separately and
-pass `terraform_access: false` for the one without them.
+have to be granted separately.
+
+`check_policy_coverage` checks one set of documents against everything the
+configuration needs; it can't check one principal on its own. If the backend or
+assume-role statements live on a different principal than the resource policy (see
+`attach_to`), pass all of those principals' documents together. Checking one
+principal alone reports the others' grants as missing. Say so rather than reporting
+them as gaps.
 
 **Updating.** Never edit actions inside the user's policy. Instead:
 

@@ -8,6 +8,7 @@ the local database, so a PyPI install can serve permissions without running inge
 
 import gzip
 import hashlib
+import http.client
 import json
 import os
 import shutil
@@ -74,8 +75,8 @@ def _open(url: str, headers: dict[str, str], timeout: float = _TIMEOUT_S) -> byt
             return response.read()
     except urllib.error.HTTPError:
         raise
-    except OSError as exc:
-        raise FetchError(f"cannot download {url}: {exc}") from exc
+    except (OSError, http.client.HTTPException) as exc:  # e.g. IncompleteRead
+        raise FetchError(f"cannot download {url}: {exc!r}") from exc
 
 
 def find_release(

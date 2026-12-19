@@ -89,7 +89,7 @@ def serve(monkeypatch, fake):
 def test_downloads_verifies_and_caches(tmp_path, monkeypatch, darwin_arm64):
     fake = serve(monkeypatch, FakeRelease(archive()))
     path = ad.ensure_analyzer(tmp_path, VERSION, REPO)
-    assert path == tmp_path / "bin" / f"tfsdkcalls-{VERSION}"
+    assert path == tmp_path / "bin" / f"tfsdkcalls-{VERSION}-{TAG}"
     assert path.read_bytes() == BINARY
     assert os.access(path, os.X_OK)
     assert len(fake.requests) == 3
@@ -103,7 +103,7 @@ def test_checksum_mismatch_is_rejected(tmp_path, monkeypatch, darwin_arm64):
     serve(monkeypatch, FakeRelease(archive(), digest="f" * 64))
     with pytest.raises(ad.AnalyzerDownloadError, match="checksum mismatch"):
         ad.ensure_analyzer(tmp_path, VERSION, REPO)
-    assert not (tmp_path / "bin" / f"tfsdkcalls-{VERSION}").exists()
+    assert not (tmp_path / "bin" / f"tfsdkcalls-{VERSION}-{TAG}").exists()
 
 
 def test_archive_without_the_binary(tmp_path, monkeypatch, darwin_arm64):
@@ -140,11 +140,12 @@ def test_analyzer_command_falls_back_to_download(tmp_path, monkeypatch, darwin_a
     serve(monkeypatch, FakeRelease(archive()))
     monkeypatch.delenv(sa.ANALYZER_ENV_VAR, raising=False)
     monkeypatch.setattr(sa, "_ANALYZER_DIR", tmp_path / "no-source-tree")
+    monkeypatch.setattr(sa.shutil, "which", lambda name: "/usr/bin/go")
     monkeypatch.setattr(ad, "__version__", VERSION)
     monkeypatch.setattr(ad, "DEFAULT_REPO", REPO)
     monkeypatch.delenv(fetch.REPO_ENV_VAR, raising=False)
     command, cwd = sa.analyzer_command(tmp_path)
-    assert command == [str(tmp_path / "bin" / f"tfsdkcalls-{VERSION}")] and cwd is None
+    assert command == [str(tmp_path / "bin" / f"tfsdkcalls-{VERSION}-{TAG}")] and cwd is None
 
 
 def test_fetch_analyzer_command(tmp_path, monkeypatch, capsys, darwin_arm64):
@@ -154,8 +155,17 @@ def test_fetch_analyzer_command(tmp_path, monkeypatch, capsys, darwin_arm64):
     monkeypatch.setattr(ad, "__version__", VERSION)
     args = ["fetch-analyzer", "--cache-dir", str(tmp_path), "--repo", REPO]
     assert cli.main(args) == 0
-    assert capsys.readouterr().out.strip() == str(tmp_path / "bin" / f"tfsdkcalls-{VERSION}")
+    assert capsys.readouterr().out.strip() == str(tmp_path / "bin" / f"tfsdkcalls-{VERSION}-{TAG}")
     monkeypatch.setattr(ad.sys, "platform", "win32")
     monkeypatch.setattr(ad, "__version__", "0.0.1")
     assert cli.main(args) == 1
     assert "no prebuilt tfsdkcalls" in capsys.readouterr().err
+
+
+def test_cache_is_per_platform(tmp_path, monkeypatch, darwin_arm64):
+    serve(monkeypatch, FakeRelease(archive()))
+    mac = ad.ensure_analyzer(tmp_path, VERSION, REPO)
+    monkeypatch.setattr(ad.sys, "platform", "linux")
+    monkeypatch.setattr(ad.platform, "machine", lambda: "x86_64")
+    assert ad.cached_path(tmp_path, VERSION) != mac
+    assert ad.cached_path(tmp_path, VERSION).name == f"tfsdkcalls-{VERSION}-linux_amd64"

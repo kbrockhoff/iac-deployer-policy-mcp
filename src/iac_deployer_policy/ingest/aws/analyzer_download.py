@@ -43,7 +43,8 @@ def platform_tag() -> str:
 
 
 def cached_path(cache_dir: Path, version: str | None = None) -> Path:
-    return cache_dir / "bin" / f"{BINARY}-{version or __version__}"
+    """Per version and platform, so hosts and containers can share a cache directory."""
+    return cache_dir / "bin" / f"{BINARY}-{version or __version__}-{platform_tag()}"
 
 
 def ensure_analyzer(cache_dir: Path, version: str | None = None, repo: str | None = None) -> Path:

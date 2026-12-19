@@ -49,6 +49,7 @@ ALL = frozenset({"plan", "apply", "destroy"})
 WRITE = frozenset({"apply", "destroy"})
 DEFAULT_WORKSPACE_KEY_PREFIX = "env:"
 CALLER = "caller"
+UNKNOWN_ROLE = "unknown role"
 
 
 @dataclass
@@ -68,6 +69,8 @@ class AccessConfig:
     backend_type: str | None = None
     backend: dict[str, Any] = field(default_factory=dict)
     providers: list[dict[str, Any]] = field(default_factory=list)
+    module_providers: list[str] = field(default_factory=list)
+    """Module-level AWS provider configurations (from a plan) that assume roles."""
     plan_providers: bool = False
     """True when provider configurations came from a plan (HCL ones are then ignored)."""
 
@@ -105,12 +108,16 @@ class AccessConfig:
         """Collect the root module's AWS provider configurations from a plan."""
         configs = (plan.get("configuration") or {}).get("provider_config") or {}
         self.plan_providers = True
-        self.providers = [
-            {**_expression(c.get("expressions") or {}), "alias": c.get("alias")}
-            for key, c in sorted(configs.items())
-            if ":" not in key  # module-level configurations are keyed "module.x:aws"
-            and (c.get("full_name", "").endswith(provider_source) or c.get("name") == "aws")
-        ]
+        self.providers = []
+        for key, c in sorted(configs.items()):
+            if not (c.get("full_name", "").endswith(provider_source) or c.get("name") == "aws"):
+                continue
+            expressions = _expression(c.get("expressions") or {})
+            if ":" in key:  # module-level configurations are keyed "module.x:aws"
+                if _blocks(expressions.get("assume_role")):
+                    self.module_providers.append(key)
+                continue
+            self.providers.append({**expressions, "alias": c.get("alias")})
 
 
 def _clean(value: Any) -> Any:
@@ -136,16 +143,26 @@ def _known(value: Any) -> str | None:
 
 
 def _assume(
-    roles: list[dict[str, Any]], label: str, scope: Scope
+    roles: list[dict[str, Any]],
+    label: str,
+    scope: Scope,
+    web_identity: list[dict[str, Any]] | None = None,
 ) -> tuple[list[Requirement], str | None, list[str]]:
-    """sts permissions for the first role of an assume_role chain; returns the
-    requirements, the role ARN (or None when unknown) and warnings."""
-    if not roles:
+    """sts permissions for the first role of an assume_role chain (what the caller
+    needs), the effective principal and warnings.
+
+    The principal is the role that ends up running the operations: the last role of the
+    chain, else the assume_role_with_web_identity role (which needs no identity-policy
+    grant), else None (the caller). An unresolved role ARN is 'unknown role'."""
+    chain = [r for r in roles if _is_set(r.get("role_arn"))]
+    web = [r for r in web_identity or [] if _is_set(r.get("role_arn"))]
+    warnings: list[str] = []
+    if not chain:
+        if web:
+            return [], _known(web[0].get("role_arn")) or UNKNOWN_ROLE, []
         return [], None, []
-    role = roles[0]
+    role = chain[0]
     arn = _known(role.get("role_arn"))
-    if not _is_set(role.get("role_arn")):
-        return [], None, []
     resources = [arn] if arn else [f"arn:{scope.partition}:iam::{scope.account or '*'}:role/*"]
     note = None if arn else f"{label}: role_arn is not known; scoped to a pattern"
     reqs = [Requirement(ASSUME_ROLE, "sts:AssumeRole", resources, ALL, label, note)]
@@ -153,13 +170,17 @@ def _assume(
         reqs.append(Requirement(ASSUME_ROLE, "sts:TagSession", resources, ALL, label, note))
     if _is_set(role.get("source_identity")):
         reqs.append(Requirement(ASSUME_ROLE, "sts:SetSourceIdentity", resources, ALL, label, note))
-    warnings = []
-    if len(roles) > 1:
+    if len(chain) > 1:
         warnings.append(
             f"{label}: role chaining; only the first role's sts:AssumeRole is granted to "
             "the caller, each later role must be assumable by the one before it"
         )
-    return reqs, arn, warnings
+    if web:
+        warnings.append(
+            f"{label}: assume_role after assume_role_with_web_identity; the first "
+            "sts:AssumeRole is needed by the web-identity role, not the caller"
+        )
+    return reqs, _known(chain[-1].get("role_arn")) or UNKNOWN_ROLE, warnings
 
 
 def _s3_backend(cfg: dict[str, Any], scope: Scope) -> list[Requirement]:
@@ -175,8 +196,14 @@ def _s3_backend(cfg: dict[str, Any], scope: Scope) -> list[Requirement]:
         "terraform init so .terraform/terraform.tfstate records it"
     )
     if key:
-        prefix = _known(cfg.get("workspace_key_prefix")) or DEFAULT_WORKSPACE_KEY_PREFIX
-        states = [f"{bucket_arn}/{key}", f"{bucket_arn}/{prefix}/*/{key}"]
+        raw_prefix = cfg.get("workspace_key_prefix")
+        if raw_prefix is None:
+            workspaces = f"{bucket_arn}/{DEFAULT_WORKSPACE_KEY_PREFIX}/*/{key}"
+        elif _known(raw_prefix):
+            workspaces = f"{bucket_arn}/{raw_prefix}/*/{key}"
+        else:  # empty ("<workspace>/<key>") or unknown: any prefix and workspace
+            workspaces = f"{bucket_arn}/*/{key}"
+        states = [f"{bucket_arn}/{key}", workspaces]
         key_note = bucket_note
     else:
         states = [f"{bucket_arn}/*"]
@@ -228,13 +255,22 @@ def requirements(
     for provider in cfg.providers:
         alias = _known(provider.get("alias"))
         label = f"provider.aws{'.' + alias if alias else ''}.assume_role"
-        found, arn, warns = _assume(_blocks(provider.get("assume_role")), label, scope)
+        found, principal, warns = _assume(
+            _blocks(provider.get("assume_role")),
+            label,
+            scope,
+            _blocks(provider.get("assume_role_with_web_identity")),
+        )
         reqs += found
         warnings += warns
-        if found:
-            provider_roles.append(arn or "unknown role")
-    if not cfg.providers or len(provider_roles) < len(cfg.providers):
+        provider_roles.append(principal or CALLER)
+    if not cfg.providers:
         provider_roles.append(CALLER)
+    for key in cfg.module_providers:
+        warnings.append(
+            f"provider {key}: assume_role in a module's provider configuration is not "
+            "covered; grant its sts:AssumeRole separately"
+        )
 
     backend_roles = [CALLER]
     if cfg.backend_type == "s3":
@@ -242,11 +278,16 @@ def requirements(
         roles = _blocks(cfg.backend.get("assume_role"))
         if not roles and _is_set(cfg.backend.get("role_arn")):  # deprecated form
             roles = [{"role_arn": cfg.backend["role_arn"]}]
-        found, arn, warns = _assume(roles, "terraform.backend.s3.assume_role", scope)
+        found, principal, warns = _assume(
+            roles,
+            "terraform.backend.s3.assume_role",
+            scope,
+            _blocks(cfg.backend.get("assume_role_with_web_identity")),
+        )
         reqs += found
         warnings += warns
-        if found:
-            backend_roles = [arn or "unknown role"]
+        if principal:
+            backend_roles = [principal]
     elif cfg.backend_type and cfg.backend_type not in ("local", "remote", "cloud"):
         warnings.append(
             f"backend {cfg.backend_type!r}: its permissions are not modelled; grant state "

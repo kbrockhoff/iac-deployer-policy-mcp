@@ -148,7 +148,8 @@ def build_parser() -> argparse.ArgumentParser:
     analyzer = commands.add_parser(
         "fetch-analyzer",
         help="Download the tfsdkcalls analyzer binary for this version into the cache "
-        "(done automatically by 'run' when there is no Go source tree).",
+        "(done automatically by 'run' when there is no analyzer source tree; running "
+        "it still needs Go).",
     )
     analyzer.add_argument(
         "--cache-dir",
