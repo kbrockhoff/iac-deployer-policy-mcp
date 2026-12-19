@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01C2drggjQ8FRezrhvVW5EL3",
+  "agent_id": "a2b89c1ed33bdedb0",
+  "subagent_type": "claude-code-guide",
+  "task_description": "Look up claude plugin eval",
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 62959,
+    "cache_read_tokens": 138365,
+    "output_tokens": 6129,
+    "api_call_count": 5
+  },
+  "started_at": "2026-12-19T13:27:50.020488-06:00",
+  "completed_at": "2026-12-19T13:28:40.305494-06:00"
+}

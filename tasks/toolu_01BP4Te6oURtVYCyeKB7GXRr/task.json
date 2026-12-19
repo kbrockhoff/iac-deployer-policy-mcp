@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01BP4Te6oURtVYCyeKB7GXRr",
+  "agent_id": "a835b7412778fae55",
+  "subagent_type": "claude-code-guide",
+  "task_description": "Verify Claude Code plugin spec",
+  "token_usage": {
+    "input_tokens": 12,
+    "cache_creation_tokens": 66444,
+    "cache_read_tokens": 214425,
+    "output_tokens": 7554,
+    "api_call_count": 5
+  },
+  "started_at": "2026-12-19T12:20:52.844757-06:00",
+  "completed_at": "2026-12-19T12:21:38.981334-06:00"
+}
