@@ -1,7 +1,7 @@
 {
   "name": "deppolicy",
   "displayName": "Terraform deployer policy",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Least-privilege AWS IAM policies for the role that runs Terraform: a skill that generates, checks and updates deployer policies, backed by the iac-deployer-policy MCP server.",
   "author": {
     "name": "Kevin Brockhoff",

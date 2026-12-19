@@ -1,6 +1,6 @@
 [project]
 name = "iac-deployer-policy-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "MCP server returning least-privilege permissions per Terraform resource for plan, apply and destroy"
 readme = "README.md"
 license = "Apache-2.0"
