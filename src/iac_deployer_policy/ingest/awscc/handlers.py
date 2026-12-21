@@ -20,7 +20,12 @@ from typing import Any
 import yaml
 
 from iac_deployer_policy.db import Operation
-from iac_deployer_policy.ingest.base import CatalogService, PermissionSpec, ResourceTypeSpec
+from iac_deployer_policy.ingest.base import (
+    CatalogService,
+    PermissionSpec,
+    ResourceTypeSpec,
+    SkippedPermissionSpec,
+)
 
 SOURCE = "cfn_schema"
 PASS_ROLE = "iam:PassRole"
@@ -130,8 +135,9 @@ def parse_handler_permissions(
     resource_types: Iterable[ResourceTypeSpec],
     services: Iterable[CatalogService],
     overrides: Overrides | None = None,
-) -> tuple[tuple[PermissionSpec, ...], tuple[str, ...]]:
-    """Permission specs (one per action, operation and handler) and warnings.
+) -> tuple[tuple[PermissionSpec, ...], tuple[str, ...], tuple[SkippedPermissionSpec, ...]]:
+    """Permission specs (one per action, operation and handler), warnings, and the
+    skipped permissions per resource type and operation (for policy warnings).
 
     - Each Terraform operation needs the permissions of the handlers its Cloud Control
       calls invoke (create also re-reads, so it needs the read handler's too).
@@ -151,6 +157,7 @@ def parse_handler_permissions(
     # (permission as written, problem) -> CloudFormation types whose handlers list it
     problems: dict[tuple[str, str], set[str]] = {}
     specs: list[PermissionSpec] = []
+    skipped: set[SkippedPermissionSpec] = set()
 
     for rt in document.get("resource_types") or []:
         kind, name = rt["kind"], rt["name"]
@@ -182,6 +189,7 @@ def parse_handler_permissions(
                         problems.setdefault((written, problem), set()).add(
                             cf.get("type_name") or name
                         )
+                        skipped.add(SkippedPermissionSpec(name, operation, written, problem, kind))
                         continue
                     confidence = "medium" if "*" in written or renamed else "high"
                     for action in actions:
@@ -225,4 +233,5 @@ def parse_handler_permissions(
         shown = sorted(types)
         more = f" and {len(shown) - 3} more" if len(shown) > 3 else ""
         warnings.append(f"handler permission {written}: {problem} ({', '.join(shown[:3])}{more})")
-    return tuple(specs), tuple(warnings)
+    order = sorted(skipped, key=lambda s: (s.kind, s.resource_type, s.operation, s.permission))
+    return tuple(specs), tuple(warnings), tuple(order)

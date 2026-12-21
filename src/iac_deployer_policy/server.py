@@ -139,7 +139,10 @@ def create_server(store: PermissionStore) -> FastMCP:
         scoping Resource, supported condition keys, confidence, the AWS SDK calls in the
         provider that need the action, and scoping hints: resource_from (arguments whose
         values are the target ARN, e.g. kms_key_id or role) and policy_conditions (values
-        to require, e.g. iam:PassedToService or iam:AWSServiceName).
+        to require, e.g. iam:PassedToService or iam:AWSServiceName). For awscc types,
+        skipped_permissions (when present) lists CloudFormation handler permissions that
+        are not in actions: whole-service grants (s3:*) and actions missing from the
+        catalog. The deployer may need them anyway.
         """
         try:
             return tools.get_resource_permissions(

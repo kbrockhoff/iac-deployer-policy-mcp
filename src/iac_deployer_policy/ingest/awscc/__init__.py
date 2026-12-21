@@ -57,7 +57,7 @@ class AwsccAdapter:
         )
         sdk_calls, call_warnings = parse_sdk_calls(document, self.source, release, resource_types)
         catalog = self.catalog()
-        permissions, handler_warnings = parse_handler_permissions(
+        permissions, handler_warnings, skipped = parse_handler_permissions(
             document, resource_types, catalog.services
         )
         return Snapshot(
@@ -68,4 +68,5 @@ class AwsccAdapter:
             sdk_calls=sdk_calls,
             managed_sources=frozenset({"source_analysis", CFN_SCHEMA}),
             warnings=call_warnings + handler_warnings,
+            skipped_permissions=skipped,
         )

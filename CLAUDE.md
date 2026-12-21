@@ -160,7 +160,10 @@ The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
   uncatalogued actions are skipped with one warning per action, except those curated in
   `ingest/awscc/handler_overrides.yaml` (renames to the authorizing IAM actions, medium
   confidence, detail "listed as ..."; or silently ignored, e.g. retired services). Check
-  rename targets with `DEPPOLICY_DB_CHECK=<db> uv run pytest tests/test_awscc.py`. Tagging actions in
+  rename targets with `DEPPOLICY_DB_CHECK=<db> uv run pytest tests/test_awscc.py`.
+  The skipped ones are stored per resource type and operation (`skipped_permissions`,
+  latest release only, like attributes): `generate_policy` / `check_policy_coverage`
+  warn about them for the phases generated, and `get_resource_permissions` lists them. Tagging actions in
   create/update are conditional on the tag argument, and `iam:PassRole` is conditional
   on and scoped to role arguments. The store never derives Cloud Control's secondary
   `iam:PassRole` (only needed with the provider's `role_arn`). No `rules.yaml` rules

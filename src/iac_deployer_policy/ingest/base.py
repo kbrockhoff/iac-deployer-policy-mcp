@@ -109,6 +109,19 @@ class ResourceTypeSpec:
 
 
 @dataclass(frozen=True)
+class SkippedPermissionSpec:
+    """A permission the provider's metadata lists for a resource type and operation that
+    ingest could not map to catalog actions (kept so policies can warn about it)."""
+
+    resource_type: str
+    operation: Operation
+    permission: str
+    """As written, e.g. 's3:*'."""
+    reason: str
+    kind: str = "resource"
+
+
+@dataclass(frozen=True)
 class PermissionSpec:
     resource_type: str
     operation: Operation
@@ -171,6 +184,8 @@ class Snapshot:
     """Provenance sources this snapshot is authoritative for. Permissions and SDK calls
     evidenced only by other sources (manual, empirical) are never ended by an ingest."""
     warnings: tuple[str, ...] = ()
+    skipped_permissions: tuple[SkippedPermissionSpec, ...] = ()
+    """Replaces the stored skipped permissions of every resource type in the snapshot."""
 
 
 class ProviderAdapter(Protocol):

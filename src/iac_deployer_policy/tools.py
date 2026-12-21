@@ -123,7 +123,7 @@ def get_resource_permissions(
         entry.update(_scope(group))
         actions.append(entry)
 
-    return {
+    result = {
         "provider": provider,
         "version": str(resolved),
         "resource_type": name,
@@ -133,6 +133,15 @@ def get_resource_permissions(
         "conditional_actions": {a["action"]: a["when_set"] for a in actions if not a["required"]},
         "actions": actions,
     }
+    skipped = store.skipped_permissions(provider, name, which, version=resolved, kind=kind)
+    if skipped:
+        # Listed by the provider's metadata (awscc: CloudFormation handlers) but not
+        # grantable as catalog actions: not in actions, so the list may be incomplete.
+        result["skipped_permissions"] = [
+            {"permission": perm, "operation": str(op), "reason": reason}
+            for op, perm, reason in skipped
+        ]
+    return result
 
 
 def explain_permission(

@@ -219,7 +219,7 @@ DOCUMENT = {
 
 
 def _specs():
-    specs, warnings = parse_handler_permissions(DOCUMENT, RESOURCE_TYPES, CATALOG.services)
+    specs, warnings, _ = parse_handler_permissions(DOCUMENT, RESOURCE_TYPES, CATALOG.services)
     return specs, warnings
 
 
@@ -309,7 +309,7 @@ def test_warnings_list_at_most_three_types():
         cf = {**CLOUDFORMATION, "type_name": f"AWS::Widget::W{i}", "handlers": {"read": ["x:Y"]}}
         rts.append({**rts[0], "name": f"awscc_widget_w{i}", "cloudformation": cf})
         types.append(ResourceTypeSpec(f"awscc_widget_w{i}", "resource"))
-    _, warnings = parse_handler_permissions(
+    _, warnings, _ = parse_handler_permissions(
         {**DOCUMENT, "resource_types": rts[1:]}, types, CATALOG.services
     )
     assert warnings == (
@@ -338,7 +338,7 @@ def test_curated_overrides_rename_and_ignore():
             "handlers": {**CLOUDFORMATION["handlers"], "read": ["widget:Bogus", "X:Y"]},
         },
     }
-    specs, warnings = parse_handler_permissions(
+    specs, warnings, _ = parse_handler_permissions(
         {**DOCUMENT, "resource_types": rts}, RESOURCE_TYPES, CATALOG.services, overrides
     )
     _, origins = _by(specs)
@@ -461,6 +461,71 @@ def test_ingest_and_query(empty_store, adapter):
     }
     # Re-ingesting the same release changes nothing.
     assert not ingest(empty_store, adapter).changed
+
+
+def test_parser_reports_skipped_permissions_per_operation():
+    _, _, skipped = parse_handler_permissions(DOCUMENT, RESOURCE_TYPES, CATALOG.services)
+    assert {(s.kind, s.resource_type, str(s.operation), s.permission) for s in skipped} == {
+        ("resource", "awscc_widget_widget", "delete", "widget:Unknown"),
+        ("data_source", "awscc_widget_widgets", "read", "ec2:Nothing*"),
+        ("data_source", "awscc_widget_widgets", "read", "s3:*"),
+    }
+    reasons = {s.permission: s.reason for s in skipped}
+    assert reasons["s3:*"] == "grants the whole service (not expanded)"
+
+
+def test_skipped_permissions_are_stored_and_replaced(empty_store, adapter, monkeypatch):
+    ingest(empty_store, adapter)
+    assert empty_store.skipped_permissions("awscc", "awscc_widget_widget", Phase.DESTROY) == [
+        (Operation.DELETE, "widget:Unknown", "not in the action catalog")
+    ]
+    assert empty_store.skipped_permissions("awscc", "awscc_widget_widget", Phase.PLAN) == []
+    # A later release whose schema no longer lists it clears the stored row.
+    fixed = [dict(rt) for rt in DOCUMENT["resource_types"]]
+    handlers = {**CLOUDFORMATION["handlers"], "delete": ["widget:DeleteWidget"]}
+    fixed[0] = {**fixed[0], "cloudformation": {**CLOUDFORMATION, "handlers": handlers}}
+    v2 = Version(1, 71, 0)
+    monkeypatch.setattr(awscc, "latest_release", lambda source: Release(v2, "v1.71.0"))
+    monkeypatch.setattr(
+        awscc,
+        "analyzer_output",
+        lambda *a, **k: {**DOCUMENT, "version": "1.71.0", "resource_types": fixed},
+    )
+    ingest(empty_store, adapter)
+    assert empty_store.skipped_permissions("awscc", "awscc_widget_widget", Phase.DESTROY) == []
+
+
+def test_generate_policy_warns_about_skipped_permissions(empty_store, adapter):
+    ingest(empty_store, adapter)
+    result = generate_policy(empty_store, hcl=WIDGET)
+    warning = next(w for w in result["warnings"] if w.startswith("awscc_widget_widget:"))
+    assert "widget:Unknown (not in the action catalog)" in warning
+    assert "may be insufficient" in warning
+    # Plan only reads: the delete handler's skipped permission is out of scope.
+    plan_only = generate_policy(empty_store, hcl=WIDGET, phases=["plan"])
+    assert not any(w.startswith("awscc_widget_widget:") for w in plan_only["warnings"])
+    data = generate_policy(empty_store, resource_types=["data.awscc_widget_widgets"])
+    warning = next(w for w in data["warnings"] if w.startswith("data.awscc_widget_widgets:"))
+    assert "s3:* (grants the whole service (not expanded))" in warning
+    assert "ec2:Nothing* (matches no catalog action)" in warning
+
+
+def test_get_resource_permissions_lists_skipped_permissions(empty_store, adapter):
+    from iac_deployer_policy.tools import get_resource_permissions
+
+    ingest(empty_store, adapter)
+    result = get_resource_permissions(
+        empty_store, "awscc_widget_widget", "destroy", provider="awscc"
+    )
+    assert result["skipped_permissions"] == [
+        {
+            "permission": "widget:Unknown",
+            "operation": "delete",
+            "reason": "not in the action catalog",
+        }
+    ]
+    apply = get_resource_permissions(empty_store, "awscc_widget_widget", "plan", provider="awscc")
+    assert "skipped_permissions" not in apply
 
 
 def test_generate_policy_for_awscc(empty_store, adapter):

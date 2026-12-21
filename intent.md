@@ -175,7 +175,9 @@ The same pipeline covers both layers:
   medium confidence, and ones that cannot be granted (retired services, internal
   prefixes) are dropped. `service:*` grants are never expanded or curated. They and the
   remaining uncatalogued actions are skipped and reported once per action in the ingest
-  warnings.
+  warnings. They are also stored per resource type and operation (latest release only),
+  so policies and coverage checks for those types warn that the handlers list
+  permissions the policy leaves out.
 - **Precision rules** (the schemas list handler permissions without conditions):
   - Tagging actions (catalog access level `Tagging`) that the schema lists under
     `tagging.permissions` are conditional on the tag argument (from

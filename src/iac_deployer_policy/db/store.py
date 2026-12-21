@@ -255,6 +255,55 @@ class PermissionStore:
         )
         return True
 
+    def skipped_permissions_of(self, resource_type_id: int) -> list[tuple[str, str, str]]:
+        """(operation, permission, reason) rows stored for a resource type row, sorted."""
+        return [
+            tuple(r)
+            for r in self.conn.execute(
+                """SELECT operation, permission, reason FROM skipped_permissions
+                   WHERE resource_type_id = ? ORDER BY operation, permission""",
+                (resource_type_id,),
+            )
+        ]
+
+    def replace_skipped_permissions(
+        self, resource_type_id: int, rows: Iterable[tuple[str, str, str]]
+    ) -> bool:
+        """Make a resource type's skipped permissions exactly `rows` ((operation,
+        permission, reason)). Returns True if anything changed."""
+        wanted = sorted({(str(op), perm, reason) for op, perm, reason in rows})
+        if wanted == self.skipped_permissions_of(resource_type_id):
+            return False
+        self.conn.execute(
+            "DELETE FROM skipped_permissions WHERE resource_type_id = ?", (resource_type_id,)
+        )
+        self.conn.executemany(
+            """INSERT INTO skipped_permissions (resource_type_id, operation, permission, reason)
+               VALUES (?, ?, ?, ?)""",
+            [(resource_type_id, *r) for r in wanted],
+        )
+        return True
+
+    def skipped_permissions(
+        self,
+        provider: str,
+        resource_type: str,
+        phase: Phase | Operation | str | Iterable[Operation],
+        *,
+        version: Version | None = None,
+        kind: str = "resource",
+    ) -> list[tuple[Operation, str, str]]:
+        """(operation, permission as written, reason) for permissions the provider's
+        metadata lists for `resource_type` in a phase or operations but that ingest could
+        not turn into catalog actions (e.g. awscc handler grants of a whole service)."""
+        operations = _operations(phase)
+        params = self._resource_type_at(provider, resource_type, kind, version)
+        return [
+            (Operation(op), perm, reason)
+            for op, perm, reason in self.skipped_permissions_of(int(params["rt_id"]))
+            if Operation(op) in operations
+        ]
+
     def has_attribute(
         self, provider: str, resource_type: str, path: str, *, kind: str = "resource"
     ) -> bool:

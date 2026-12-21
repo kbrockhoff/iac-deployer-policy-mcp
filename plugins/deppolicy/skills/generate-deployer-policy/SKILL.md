@@ -172,7 +172,9 @@ Call `generate_policy` with the inputs and scoping. The result contains:
   `resource_types`.
 - `unknown_resource_types`: types not in the database. No permissions were generated
   for them.
-- `warnings`: skipped providers, unread remote modules, size/quota problems.
+- `warnings`: skipped providers, unread remote modules, size/quota problems, and awscc
+  types whose CloudFormation handlers list permissions the policy leaves out
+  (whole-service grants such as `s3:*`, actions missing from the catalog).
 - `resource_types[]`: what was analysed, with addresses.
 
 If it raises an error (unknown provider/version, no resources found, unreadable path),
@@ -304,8 +306,11 @@ Keep it short and in this order:
    rule-derived KMS grants carry a `kms:ViaService` condition instead.
 3. `unknown_resource_types`: no permissions were generated for these. The user has to
    cover them separately; check the provider version or report the gap.
-4. `warnings`, especially remote modules not read (suggest a plan) and quota/size
-   problems (suggest `separate_phases` or splitting roles).
+4. `warnings`, especially remote modules not read (suggest a plan), quota/size
+   problems (suggest `separate_phases` or splitting roles) and awscc handler
+   permissions left out of the policy. Name those permissions: the policy may be
+   insufficient for that resource, and the user has to decide what to grant. Never add
+   them yourself (rule 1).
 5. Where each policy goes: `deployer*` on the `provider` principal,
    `deployer-service-role*` on the awscc CloudFormation service role (and that it must
    trust `cloudformation.amazonaws.com`), `deployer-backend*` on the `backend`

@@ -531,6 +531,37 @@ def _documents(statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
 AUTO_PROVIDER = "auto"
 
 
+def _skipped_warning(
+    store: PermissionStore,
+    provider: str,
+    name: str,
+    kind: str,
+    version: Version,
+    label: str,
+    usage: Any,
+    groups: list[list[Phase]],
+) -> list[str]:
+    """A warning naming the permissions the provider's metadata lists for this resource
+    type in the generated phases but that are not in the policy (awscc handler grants of
+    a whole service, uncatalogued actions)."""
+    operations = {op for group in groups for ph in group for op in _phase_ops(ph, usage)}
+    if not operations:
+        return []
+    skipped = store.skipped_permissions(
+        provider, name, sorted(operations), version=version, kind=kind
+    )
+    if not skipped:
+        return []
+    by_reason: dict[str, set[str]] = {}
+    for _, permission, reason in skipped:
+        by_reason.setdefault(reason, set()).add(permission)
+    listed = "; ".join(f"{', '.join(sorted(p))} ({r})" for r, p in sorted(by_reason.items()))
+    return [
+        f"{label}: its CloudFormation handlers also list {listed}; not included, so the "
+        "policy may be insufficient. Grant what the handlers need separately"
+    ]
+
+
 def _select_providers(providers: dict[str, Any], provider: str) -> list[str]:
     """Providers a policy draws on: one name, a comma-separated list, or 'auto' (every
     ingested provider)."""
@@ -696,6 +727,9 @@ def _build(
             unknown_types.append(label)
             continue
         owned = owners[owner]
+        warnings += _skipped_warning(
+            store, owner, name, kind, versions[owner], label, usage, groups
+        )
         included = 0
         for p in _narrow_tagging(perms):
             if not _include(p, usage, include_conditional):
