@@ -219,7 +219,10 @@ with `uv run`.
 ### Download the prebuilt database (quickest)
 
 A daily workflow builds the database and publishes it as an `aws-db-v<provider version>`
-GitHub release. No AWS credentials are needed:
+GitHub release. A release republished only because `hashicorp/awscc` changed keeps the
+aws version and gains a timestamp suffix. Its `manifest.json` lists every provider's
+release, and `fetch-db` downloads whenever any published provider is newer than, or
+missing from, the local database. No AWS credentials are needed:
 
 ```bash
 deppolicy-ingest fetch-db --db ./deppolicy.sqlite

@@ -5,7 +5,8 @@
 # GitHub release, ingests each provider's current release if it is new (catalog, schema,
 # Go source analysis, rules / CloudFormation handler permissions), and when either was
 # new publishes a release with the updated database and the permission diffs versus the
-# previous releases as release notes. The tag carries the hashicorp/aws version. No AWS
+# previous releases as release notes. The tag carries the hashicorp/aws version; the
+# manifest.json asset lists every provider's version (read by fetch-db). No AWS
 # credentials are needed: every input is public (Terraform registry, AWS service
 # reference, GitHub).
 name: ingest-aws
@@ -92,6 +93,11 @@ jobs:
           awscc_previous=$(jq -r '.previous_version // "none"' work/status-awscc.json)
           gzip -9 --keep work/deppolicy.sqlite
           (cd work && sha256sum deppolicy.sqlite.gz > deppolicy.sqlite.gz.sha256)
+          # Every provider's release in the database: fetch-db compares it with the local
+          # database, since the tag names only the hashicorp/aws version.
+          uv run python -m iac_deployer_policy.fetch manifest work/deppolicy.sqlite \
+            > work/manifest.json
+          cat work/manifest.json
           notes=work/release-notes.md
           {
             echo "Permissions database for hashicorp/aws ${version} and hashicorp/awscc ${awscc_version}."
@@ -116,8 +122,8 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             tag="${tag}-$(date -u +%Y%m%d%H%M)"
           fi
-          assets=(work/deppolicy.sqlite.gz work/deppolicy.sqlite.gz.sha256 work/status.json
-                  work/status-awscc.json)
+          assets=(work/deppolicy.sqlite.gz work/deppolicy.sqlite.gz.sha256 work/manifest.json
+                  work/status.json work/status-awscc.json)
           [ -f work/permission-diff.md ] && assets+=(work/permission-diff.md)
           [ -f work/permission-diff-awscc.md ] && assets+=(work/permission-diff-awscc.md)
           gh release create "$tag" "${assets[@]}" \

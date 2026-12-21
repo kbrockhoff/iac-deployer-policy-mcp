@@ -114,8 +114,11 @@ TFSDKCALLS_PROVIDER_DIR=<provider-checkout> go test -run TestRealProvider ./inte
 `run awscc --if-new` daily (no AWS credentials needed): it restores the database from the
 latest `aws-db-*` GitHub release and, when a new hashicorp/aws or hashicorp/awscc release
 was ingested, publishes `aws-db-v<aws version>` (timestamp-suffixed if it exists) with
-the gzipped database and the permission diffs as release notes. A failed awscc ingest
-only warns.
+the gzipped database, `manifest.json` (every provider's latest release, from
+`python -m iac_deployer_policy.fetch manifest DB`) and the permission diffs as release
+notes. A failed awscc ingest only warns. `fetch.py` updates the local database when any
+provider in the manifest is newer or missing locally (releases without a manifest:
+the tag's aws version only), and never replaces a newer local hashicorp/aws.
 
 Releases: `.github/workflows/release.yml` runs release-please (token
 `RELEASE_PLEASE_TOKEN`) from conventional commits on main. Merging its release PR tags

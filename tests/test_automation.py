@@ -161,3 +161,11 @@ def test_workflow_ingests_awscc_with_valid_flags():
     args = cli.build_parser().parse_args(argv)
     assert args.provider == "awscc"
     assert args.status_out and args.diff_out
+
+
+@repo_only
+def test_workflow_publishes_the_manifest():
+    """fetch-db relies on manifest.json to see awscc-only updates (deppolicy-uga)."""
+    text = WORKFLOW.read_text()
+    assert "python -m iac_deployer_policy.fetch manifest work/deppolicy.sqlite" in text
+    assert "work/manifest.json" in text.split("assets=(", 1)[1].split(")", 1)[0]
