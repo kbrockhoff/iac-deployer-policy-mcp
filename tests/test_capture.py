@@ -227,7 +227,7 @@ class FakeRunner(cap.Runner):
 def fixture_dir(tmp_path):
     d = tmp_path / "iam_role"
     d.mkdir()
-    (d / "main.tf").write_text("# fixture\n")
+    (d / "main.tf").write_text('# fixture\nresource "aws_iam_role" "this" {}\n')
     (d / "update.tfvars").write_text('description = "x"\n')
     return d
 
@@ -301,6 +301,14 @@ def test_cli_capture_log(tmp_path, capsys, db_path):
     assert cli.main([*args, "--write", "--label", "manual-run"]) == 0
     written = json.loads(capsys.readouterr().out)
     assert (written["recorded"], written["skipped_types"]) == (4, ["aws_lb"])
+
+
+def test_capture_refuses_fixtures_without_the_provider(tmp_path, ingested):
+    fixture = tmp_path / "awscc_only"
+    fixture.mkdir()
+    (fixture / "main.tf").write_text('resource "awscc_logs_log_group" "g" {}\n')
+    with pytest.raises(cap.CaptureError, match=r"has no aws_\* resources"):
+        cap.capture(ingested, fixture, terraform="/nonexistent/terraform")
 
 
 def test_fixtures_follow_conventions():

@@ -422,6 +422,14 @@ def capture(
     """Run a fixture against the active AWS session, compare, and optionally record."""
     if not (fixture / "main.tf").exists():
         raise CaptureError(f"{fixture} has no main.tf")
+    # Capture reads the hashicorp/aws provider's SDK log; refuse before creating anything
+    # for fixtures it cannot attribute (e.g. hashicorp/awscc only: use benchmark).
+    configuration = "".join(p.read_text() for p in sorted(fixture.glob("*.tf")))
+    if not re.search(rf'^\s*(resource|data)\s+"{provider}_', configuration, re.MULTILINE):
+        raise CaptureError(
+            f"{fixture} has no {provider}_* resources; capture supports only hashicorp/"
+            f"{provider} (benchmark covers hashicorp/awscc)"
+        )
     tmp = None if keep_dir else Path(tempfile.mkdtemp(prefix="deppolicy-capture-"))
     workdir = keep_dir or tmp / fixture.name
     keep = keep_dir is not None

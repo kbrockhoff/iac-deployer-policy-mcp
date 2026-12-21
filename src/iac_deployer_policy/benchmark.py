@@ -1,5 +1,9 @@
 """Integration benchmark (deppolicy-acr.16): prove generated policies are sufficient.
 
+Fixtures may use hashicorp/aws, hashicorp/awscc or both (generate_policy covers every
+ingested provider). awscc fixtures without a provider role_arn run the CloudFormation
+handlers with the role's own credentials, so its policy must cover them too.
+
 For each Terraform fixture: plan with the caller's session, generate the deployer
 policy from that plan, create a temporary IAM role with only that policy, assume it,
 and run plan, apply, refresh and destroy as the role. Access denials are collected from
@@ -32,6 +36,10 @@ _DENIAL_CODES = re.compile(
     re.IGNORECASE,
 )
 _ACTION_IN_MESSAGE = re.compile(r"not authorized to perform:?\s*([a-z0-9-]+:[A-Za-z0-9*]+)")
+# Cloud Control (hashicorp/awscc) runs CloudFormation handlers asynchronously: a handler's
+# access denial arrives in a successful GetResourceRequestStatus response as a FAILED
+# ProgressEvent with an AccessDenied (or InvalidCredentials) handler error code.
+_HANDLER_DENIAL = re.compile(r'\\?"ErrorCode\\?"\s*:\s*\\?"(AccessDenied|InvalidCredentials)\\?"')
 # Credentials and profile settings removed from the environment when running as the role.
 _AWS_ENV = (
     "AWS_PROFILE",
@@ -71,10 +79,14 @@ def parse_log_denials(text: str, step: str) -> list[Denial]:
             continue
         fields = _fields(entry)
         status = fields.get("http.status_code", "")
-        if status not in ("400", "401", "403"):
-            continue
         body = fields.get("http.response.body", "")
-        if not (_DENIAL_CODES.search(body) or (status == "403" and body in ("", '""'))):
+        if status == "200":
+            denied = bool(_HANDLER_DENIAL.search(body))
+        else:
+            denied = status in ("400", "401", "403") and bool(
+                _DENIAL_CODES.search(body) or (status == "403" and body in ("", '""'))
+            )
+        if not denied:
             continue
         service, _, operation = fields.get("rpc.method", "").rpartition("/")
         if fields.get("tf_resource_type"):

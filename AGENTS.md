@@ -47,7 +47,8 @@ uv run deppolicy-ingest fetch-analyzer  # prebuilt tfsdkcalls for PyPI installs 
 
 Empirical capture runs a fixture from `fixtures/terraform/` against the active AWS
 session (creates and destroys real resources; refuses without `--apply`) and compares
-the SDK calls in the provider's debug log with the database:
+the SDK calls in the provider's debug log with the database. It supports hashicorp/aws
+only, and refuses fixtures without `aws_*` resources before creating anything:
 
 ```bash
 uv run deppolicy-ingest capture fixtures/terraform/iam_role --apply [--write]
@@ -57,7 +58,10 @@ uv run deppolicy-ingest capture-log tf-debug.log --operation create [--write]
 The integration benchmark proves generated policies: for each fixture it plans with the
 active session, generates the policy from that plan, creates a temporary IAM role under
 `/deppolicy-bench/` with only that policy, and runs plan/apply/refresh/destroy as the
-role, failing on any access denial (billable resources; refuses without `--apply`):
+role, failing on any access denial (billable resources; refuses without `--apply`).
+The `awscc_*` fixtures cover hashicorp/awscc (CloudFormation handlers run with the role's
+credentials; their denials arrive as FAILED `GetResourceRequestStatus` progress events),
+and `awscc_mixed` covers both providers in one policy:
 
 ```bash
 AWS_PROFILE=<profile> AWS_REGION=us-east-1 \

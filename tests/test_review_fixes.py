@@ -290,7 +290,7 @@ def test_capture_keeps_state_when_cleanup_fails(ingested_store, monkeypatch, tmp
     monkeypatch.setattr(cap, "Runner", lambda fixture, workdir, _tf: Failing(fixture, workdir))
     fixture = tmp_path / "iam_role"
     fixture.mkdir()
-    (fixture / "main.tf").write_text("#")
+    (fixture / "main.tf").write_text('resource "aws_iam_role" "this" {}\n')
     (fixture / "update.tfvars").write_text("")
     with pytest.raises(CaptureError, match="cleanup destroy failed") as excinfo:
         cap.capture(ingested_store, fixture)
