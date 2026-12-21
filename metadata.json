@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01MAD4MWDRVX38RAMARX9ZN127",
+  "strategy": "manual-commit",
+  "branch": "feat/awscc",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "README.md",
+    "intent.md",
+    "plugins/deppolicy/skills/generate-deployer-policy/SKILL.md",
+    "src/iac_deployer_policy/db/migrations/0012_skipped_permissions.sql",
+    "src/iac_deployer_policy/db/store.py",
+    "src/iac_deployer_policy/ingest/awscc/__init__.py",
+    "src/iac_deployer_policy/ingest/awscc/handlers.py",
+    "src/iac_deployer_policy/ingest/base.py",
+    "src/iac_deployer_policy/ingest/runner.py",
+    "src/iac_deployer_policy/policy.py",
+    "src/iac_deployer_policy/server.py",
+    "src/iac_deployer_policy/tools.py",
+    "tests/test_awscc.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 62,
+    "cache_creation_tokens": 31926,
+    "cache_read_tokens": 5250138,
+    "output_tokens": 19270,
+    "api_call_count": 31
+  },
+  "redaction": {
+    "replacements": 76,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 74,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
