@@ -580,7 +580,7 @@ def _build(
 
     usages: dict[tuple[str, str], ResourceUsage] = {}
     warnings: list[str] = []
-    access = tfa.AccessConfig()
+    access = tfa.AccessConfig(provider=provider)
     _from_types(usages, resource_types)
     if plan_json is not None:
         if isinstance(plan_json, str):
@@ -613,6 +613,15 @@ def _build(
     unknown_types: list[str] = []
     analysed: list[dict[str, Any]] = []
     plans = {(tfa.RESOURCES, tuple(g)): _Plan() for g in groups}
+    modelled = terraform_access and provider in tfa.PROVIDERS
+    # awscc with a CloudFormation service role (provider role_arn): the Cloud Control API
+    # runs the handlers as that role, so their permissions move to it.
+    service_roles, every_config = tfa.service_roles(access) if modelled else ([], False)
+    handler_sections = (
+        ([tfa.SERVICE_ROLE] if every_config else [tfa.RESOURCES, tfa.SERVICE_ROLE])
+        if service_roles
+        else [tfa.RESOURCES]
+    )
 
     for (kind, name), usage in sorted(usages.items()):
         label = type_label(kind, name)
@@ -635,17 +644,21 @@ def _build(
                 actions, types = review.setdefault(note, (set(), set()))
                 actions.add(p.action)
                 types.add(label)
+            sections = (
+                handler_sections if set(p.sources) <= {tfa.HANDLER_SOURCE} else [tfa.RESOURCES]
+            )
             for group in groups:
                 phases = [ph for ph in group if p.operation in _phase_ops(ph, usage)]
                 if phases:
-                    plans[(tfa.RESOURCES, tuple(group))].add(
-                        p.action,
-                        resources,
-                        _conditions(p, scope, via_service=via_service),
-                        resource_type=label,
-                        phases=[str(ph) for ph in phases],
-                        required=p.required,
-                    )
+                    for section in sections:
+                        plans.setdefault((section, tuple(group)), _Plan()).add(
+                            p.action,
+                            resources,
+                            _conditions(p, scope, via_service=via_service),
+                            resource_type=label,
+                            phases=[str(ph) for ph in phases],
+                            required=p.required,
+                        )
                     included += 1
         analysed.append(
             {
@@ -662,7 +675,7 @@ def _build(
         )
 
     principals = {"provider": [tfa.CALLER], "backend": [tfa.CALLER], "caller": [tfa.CALLER]}
-    if terraform_access and provider == "aws":
+    if modelled:
         reqs, principals, access_warnings = tfa.requirements(access, scope)
         warnings += access_warnings
         for req in reqs:
@@ -676,7 +689,7 @@ def _build(
                     plans.setdefault((req.section, tuple(group)), _Plan()).add(
                         req.action,
                         req.resources,
-                        {},
+                        req.conditions,
                         resource_type=req.label,
                         phases=phases,
                         required=True,
@@ -706,9 +719,11 @@ def generate_policy(store: PermissionStore, **options: Any) -> dict[str, Any]:
     name_prefix, action_wildcards, terraform_access.
 
     Each policy says which principal it is for (`attach_to`, resolved in `principals`):
-    `provider` (resource permissions: the role the AWS provider runs as), `backend` (state
-    backend: the backend's role) or `caller` (sts:AssumeRole: the identity running
-    Terraform). Without assumed roles all three are the caller.
+    `provider` (resource permissions: the role the provider runs as), `service_role`
+    (awscc with a provider role_arn: the CloudFormation handler permissions, for the
+    service role Cloud Control runs them as), `backend` (state backend: the backend's
+    role) or `caller` (sts:AssumeRole: the identity running Terraform). Without assumed
+    roles provider, backend and caller are all the caller.
     """
     from iac_deployer_policy import terraform_access as tfa
 

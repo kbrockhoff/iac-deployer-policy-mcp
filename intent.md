@@ -183,6 +183,10 @@ The same pipeline covers both layers:
     their updates invoke no update handler.
   - The `iam:PassRole` that the catalog lists for Cloud Control operations applies only
     when a `RoleArn` is passed, so it is not derived from the SDK calls.
+- Terraform access (backend, `assume_role`) is modelled for `provider "awscc"` as for
+  `provider "aws"`. `role_arn` names the CloudFormation service role that the Cloud
+  Control API runs the handlers as. The deployer then needs `iam:PassRole` on it, and the
+  handler permissions belong to that role (a separate policy, `attach_to: service_role`).
 - Cross-service rules (`rules.yaml`) are not applied to awscc: the handler permissions
   already include the cross-service actions (KMS, PassRole, EC2 describes) that
   CloudFormation's handlers need.
@@ -240,7 +244,7 @@ The candidate tool set is:
 | 6 | Provider versions | Ingest only the current release of each provider (`terraform-provider-aws`, `terraform-provider-awscc`), from the provider's main branch. Older versions are not loaded. Each new release is ingested as it ships, so version diffs build up from now on. |
 | 7 | What source analysis stores | The SDK calls each resource makes per operation, with call sites. IAM actions are derived from those calls through the catalog, so a catalog update re-derives actions without re-analysing the source. |
 | 8 | Cross-service permissions | Curated YAML rules in the repo (generic attribute patterns, e.g. KMS key arguments) are expanded at ingest into conditional permission rows, with a `resource_from` field naming the argument that holds the target ARN. `generate_policy` always includes `iam:CreateServiceLinkedRole` for services that use one, scoped with `iam:AWSServiceName`. When a target ARN is unknown, it falls back to an account/region ARN pattern plus conditions (`iam:PassedToService`, `kms:ViaService`) and flags it for review; `iam:PassRole` is never granted on `*`. |
-| 9 | `hashicorp/awscc` | Ingested by its own adapter into the same database, sharing the AWS catalog. The Go analyzer, extended rather than duplicated, reports the Cloud Control SDK calls and the CloudFormation handlers each operation invokes. Handler permissions come from the resource schemas bundled in the provider repository at the release tag (provenance `cfn_schema`), not from the live CloudFormation registry, so ingests stay reproducible. Policies are generated one provider per call. The provider's `role_arn` (handlers run as that role, and the deployer needs `iam:PassRole` on it) is not yet modelled. |
+| 9 | `hashicorp/awscc` | Ingested by its own adapter into the same database, sharing the AWS catalog. The Go analyzer, extended rather than duplicated, reports the Cloud Control SDK calls and the CloudFormation handlers each operation invokes. Handler permissions come from the resource schemas bundled in the provider repository at the release tag (provenance `cfn_schema`), not from the live CloudFormation registry, so ingests stay reproducible. Policies are generated one provider per call. With the provider's `role_arn` (a CloudFormation service role), handlers run as that role. The deployer then gets the Cloud Control actions plus `iam:PassRole` on the role (`iam:PassedToService` cloudformation.amazonaws.com), and the handler permissions go to a separate `service_role` policy. They go in both policies when only some provider configurations set `role_arn`. |
 
 ## Open Questions
 

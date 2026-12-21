@@ -402,3 +402,127 @@ resource "awscc_widget_widget" "w" {
     assert grants["iam:PassRole"] == "arn:aws:iam::123456789012:role/widget"
     assert "widget:UntagResource" not in grants  # no tags configured
     assert "cloudformation:CreateResource" in grants
+
+
+# -- Terraform access for awscc: backend, assume_role, service role (deppolicy-0o1) ----------
+
+SERVICE_ROLE = "arn:aws:iam::123456789012:role/cfn-service"
+WIDGET = """
+resource "awscc_widget_widget" "w" {
+  widget_name = "w"
+}
+"""
+
+
+def _policies(result):
+    return {p["name"]: p for p in result["policies"]}
+
+
+def _grants(result, name):
+    out = {}
+    for s in _policies(result)[name]["document"]["Statement"]:
+        for a in s["Action"]:
+            out[a] = (s["Resource"], s.get("Condition"))
+    return out
+
+
+def test_awscc_without_service_role_keeps_handlers_on_the_provider(empty_store, adapter):
+    ingest(empty_store, adapter)
+    hcl = (
+        'terraform {\n  backend "s3" {\n    bucket = "state"\n    key = "k"\n  }\n}\n'
+        'provider "awscc" {\n  region = "us-east-1"\n}\n' + WIDGET
+    )
+    result = generate_policy(empty_store, hcl=hcl, provider="awscc")
+    policies = _policies(result)
+    assert set(policies) == {"deployer", "deployer-backend"}  # backend now covered for awscc
+    assert "widget:CreateWidget" in _grants(result, "deployer")
+    assert "iam:PassRole" not in _grants(result, "deployer")
+    assert "service_role" not in result["principals"]
+
+
+def test_awscc_service_role_moves_handler_permissions(empty_store, adapter):
+    ingest(empty_store, adapter)
+    hcl = f'provider "awscc" {{\n  role_arn = "{SERVICE_ROLE}"\n}}\n' + WIDGET
+    result = generate_policy(empty_store, hcl=hcl, provider="awscc")
+    deployer = _grants(result, "deployer")
+    # The provider's principal calls Cloud Control and passes the service role ...
+    assert {a for a in deployer if a.startswith("cloudformation:")} >= {
+        "cloudformation:CreateResource",
+        "cloudformation:GetResource",
+    }
+    assert deployer["iam:PassRole"] == (
+        SERVICE_ROLE,
+        {"StringEquals": {"iam:PassedToService": ["cloudformation.amazonaws.com"]}},
+    )
+    assert not any(a.startswith("widget:") for a in deployer)
+    # ... and the handlers run as the service role.
+    service = _policies(result)["deployer-service-role"]
+    assert service["attach_to"] == "service_role"
+    assert {"widget:CreateWidget", "widget:GetWidget", "widget:DeleteWidget"} <= set(
+        _grants(result, "deployer-service-role")
+    )
+    assert result["principals"]["service_role"] == [SERVICE_ROLE]
+    assert any("must trust cloudformation.amazonaws.com" in w for w in result["warnings"])
+
+
+def test_awscc_unknown_service_role_is_scoped_to_a_pattern(empty_store, adapter):
+    ingest(empty_store, adapter)
+    hcl = 'provider "awscc" {\n  role_arn = var.cfn_role\n}\n' + WIDGET
+    result = generate_policy(empty_store, hcl=hcl, provider="awscc", account="123456789012")
+    resource, _ = _grants(result, "deployer")["iam:PassRole"]
+    assert resource == "arn:aws:iam::123456789012:role/*"
+    assert result["principals"]["service_role"] == ["unknown role"]
+    assert any("provider.awscc.role_arn" in r["reason"] for r in result["review"])
+
+
+def test_awscc_service_role_on_some_configurations_grants_both(empty_store, adapter):
+    ingest(empty_store, adapter)
+    hcl = (
+        f'provider "awscc" {{\n  role_arn = "{SERVICE_ROLE}"\n}}\n'
+        'provider "awscc" {\n  alias = "direct"\n}\n' + WIDGET
+    )
+    result = generate_policy(empty_store, hcl=hcl, provider="awscc")
+    assert "widget:CreateWidget" in _grants(result, "deployer")
+    assert "widget:CreateWidget" in _grants(result, "deployer-service-role")
+    assert any("only some configurations set role_arn" in w for w in result["warnings"])
+
+
+def test_awscc_assume_role(empty_store, adapter):
+    ingest(empty_store, adapter)
+    role = "arn:aws:iam::123456789012:role/deployer"
+    hcl = f'provider "awscc" {{\n  assume_role = {{\n    role_arn = "{role}"\n  }}\n}}\n' + WIDGET
+    result = generate_policy(empty_store, hcl=hcl, provider="awscc")
+    assert _grants(result, "deployer-assume-role") == {"sts:AssumeRole": (role, None)}
+    assert result["principals"]["provider"] == [role]
+
+
+def test_awscc_service_role_from_plan(empty_store, adapter):
+    from test_policy import plan
+
+    ingest(empty_store, adapter)
+    doc = plan({"address": "awscc_widget_widget.w", "after": {"widget_name": "w"}})
+    doc["resource_changes"][0]["provider_name"] = SOURCE
+    doc["configuration"]["provider_config"] = {
+        "awscc": {
+            "name": "awscc",
+            "full_name": SOURCE,
+            "expressions": {"role_arn": {"constant_value": SERVICE_ROLE}},
+        },
+        "module.m:awscc": {
+            "name": "awscc",
+            "full_name": SOURCE,
+            "expressions": {"role_arn": {"constant_value": "ignored"}},
+        },
+    }
+    result = generate_policy(empty_store, plan_json=doc, provider="awscc")
+    assert result["principals"]["service_role"] == [SERVICE_ROLE]
+    assert "deployer-service-role" in _policies(result)
+    assert any("provider module.m:awscc" in w for w in result["warnings"])
+
+
+def test_awscc_terraform_access_opt_out(empty_store, adapter):
+    ingest(empty_store, adapter)
+    hcl = f'provider "awscc" {{\n  role_arn = "{SERVICE_ROLE}"\n}}\n' + WIDGET
+    result = generate_policy(empty_store, hcl=hcl, provider="awscc", terraform_access=False)
+    assert set(_policies(result)) == {"deployer"}
+    assert "widget:CreateWidget" in _grants(result, "deployer")

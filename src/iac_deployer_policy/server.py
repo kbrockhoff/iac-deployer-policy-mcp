@@ -81,9 +81,11 @@ def create_server(store: PermissionStore) -> FastMCP:
         Field(
             description="Also cover what Terraform itself needs, found in the "
             "configuration: the S3 state backend (bucket, state key, .tflock or DynamoDB "
-            'lock table, KMS key) and sts:AssumeRole for assume_role in provider "aws" '
-            "and backend blocks. The backend is read from hcl/hcl_dir and from hcl_dir's "
-            ".terraform/terraform.tfstate after terraform init."
+            'lock table, KMS key), sts:AssumeRole for assume_role in provider "aws" / '
+            '"awscc" and backend blocks, and for provider "awscc" role_arn (the '
+            "CloudFormation service role) iam:PassRole on it, moving the resource handler "
+            "permissions to that role. The backend is read from hcl/hcl_dir and from "
+            "hcl_dir's .terraform/terraform.tfstate after terraform init."
         ),
     ]
     HclDirArg = Annotated[
@@ -262,11 +264,12 @@ def create_server(store: PermissionStore) -> FastMCP:
         managed policy limit are split. Entries in `review` were scoped approximately
         (e.g. a role or KMS key not known until apply) and should be checked.
 
-        Policies are named deployer (resource permissions), deployer-backend (S3 state
-        backend) and deployer-assume-role (sts:AssumeRole). Each has `attach_to`:
-        provider, backend or caller, resolved in `principals` to role ARNs or 'caller'
-        (the identity running Terraform). Without assumed roles, attach them all to the
-        caller.
+        Policies are named deployer (resource permissions), deployer-service-role (awscc
+        with a provider role_arn: the CloudFormation handler permissions),
+        deployer-backend (S3 state backend) and deployer-assume-role (sts:AssumeRole).
+        Each has `attach_to`: provider, service_role, backend or caller, resolved in
+        `principals` to role ARNs or 'caller' (the identity running Terraform). Without
+        assumed roles, attach provider, backend and caller policies to the caller.
         """
         try:
             return policy.generate_policy(

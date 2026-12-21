@@ -195,10 +195,18 @@ Both tools also cover what Terraform itself needs (`terraform_access`, on by def
 That means the S3 state backend (bucket, state key and workspace states, `.tflock` or
 DynamoDB lock table, KMS key), read from the configuration's `backend "s3"` block and
 from `.terraform/terraform.tfstate` after `terraform init`. It also means `sts:AssumeRole`
-for `assume_role` in `provider "aws"` and backend blocks. These go to different
-principals, so `generate_policy` emits them as separate policies (`deployer-backend`,
-`deployer-assume-role`), each with `attach_to` resolved in `principals`. With no
-`assume_role`, all of them go on the identity that runs Terraform.
+for `assume_role` in `provider "aws"` / `provider "awscc"` and backend blocks. These go
+to different principals, so `generate_policy` emits them as separate policies
+(`deployer-backend`, `deployer-assume-role`), each with `attach_to` resolved in
+`principals`. With no `assume_role`, all of them go on the identity that runs Terraform.
+
+With `role_arn` in `provider "awscc"`, the Cloud Control API runs the CloudFormation
+resource handlers as that service role. The deployer then gets `iam:PassRole` on it
+(`iam:PassedToService` cloudformation.amazonaws.com) next to the Cloud Control actions.
+The handler permissions go to a separate `deployer-service-role` policy
+(`attach_to: service_role`). The service role must trust `cloudformation.amazonaws.com`.
+If only some `awscc` provider configurations set `role_arn`, the handler permissions go
+in both policies.
 
 `generate_policy` and `check_policy_coverage` can read their inputs from disk instead of
 taking them inline, which keeps large plans out of the agent's context: `plan_path` is a

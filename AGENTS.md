@@ -151,7 +151,12 @@ The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
   needs (`terraform_access` option): the S3 state backend (from the root module's
   `backend "s3"` block, overlaid by `.terraform/terraform.tfstate`) and `sts:AssumeRole`
   for provider/backend `assume_role`, as separate policy sections (`deployer-backend`,
-  `deployer-assume-role`) with an `attach_to` principal hint.
+  `deployer-assume-role`) with an `attach_to` principal hint. It handles
+  `provider "aws"` and `provider "awscc"` (`AccessConfig(provider=...)`). For awscc,
+  `role_arn` (the CloudFormation service role) adds `iam:PassRole` with
+  `iam:PassedToService` to the resources section. `policy._build` then routes
+  `cfn_schema`-only permissions to the `service-role` section (`attach_to:
+  service_role`), or to both sections when only some configurations set `role_arn`.
 - `server.py` — `deppolicy-mcp`, a FastMCP stdio server over a read-only store.
   `--fetch-if-missing` downloads the published database on first start;
   `--refresh-days N` re-checks for a newer release at startup (non-fatal when offline).
