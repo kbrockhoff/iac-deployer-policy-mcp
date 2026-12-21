@@ -1,0 +1,5 @@
+update specs and implement for expanding analyzer to also cover the https://github.com/hashicorp/terraform-provider-awscc provider
+
+---
+
+commit this and open a PR
