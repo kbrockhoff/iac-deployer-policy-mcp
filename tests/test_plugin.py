@@ -91,12 +91,24 @@ EVALS = PLUGIN / "evals"
 
 
 def test_eval_scaffolds_match_the_module():
-    """scaffold.sh files are generated from evals/_module by _tools/regenerate.py."""
-    module = (EVALS / "_module" / "main.tf").read_text().rstrip("\n")
+    """scaffold.sh files are generated from evals/_module (evals/_module_mixed for
+    generate-mixed-module) by _tools/regenerate.py."""
     scaffolds = sorted(EVALS.glob("*/scaffold.sh"))
     assert scaffolds
     for script in scaffolds:
+        source = "_module_mixed" if script.parent.name == "generate-mixed-module" else "_module"
+        module = (EVALS / source / "main.tf").read_text().rstrip("\n")
         assert module in script.read_text(), f"{script} is stale: run regenerate.py"
+
+
+def test_mixed_eval_mocks_cover_both_providers():
+    """The mixed case's mocks come from one generate_policy call over aws and awscc."""
+    mocks = EVALS / "generate-mixed-module" / "mocks" / "deppolicy"
+    generated = json.loads((mocks / "generate_policy.md").read_text().split("---", 2)[2])
+    assert set(generated["providers"]) == {"aws", "awscc"}
+    assert {p["attach_to"] for p in generated["policies"]} >= {"provider", "service_role"}
+    providers = json.loads((mocks / "list_providers.md").read_text().split("---", 2)[2])
+    assert {p["name"] for p in providers} >= {"aws", "awscc"}
 
 
 def test_eval_mocks_match_the_tools(policy_store):

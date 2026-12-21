@@ -15,7 +15,7 @@ uv tool install iac-deployer-policy-mcp   # or: pip install iac-deployer-policy-
 ## 2. Download the permissions database
 
 No AWS credentials are needed. The database is rebuilt daily from the current
-hashicorp/aws release:
+hashicorp/aws and hashicorp/awscc releases:
 
 ```bash
 deppolicy-ingest fetch-db --db ~/.local/share/deppolicy/deppolicy.sqlite

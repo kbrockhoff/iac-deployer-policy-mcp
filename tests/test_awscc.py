@@ -604,6 +604,10 @@ def test_per_provider_versions(mixed_store):
     assert result["providers"] == {"aws": "6.70.0", "awscc": "1.70.0"}
     single = generate_policy(mixed_store, hcl=WIDGET, provider="awscc", version="1.70.0")
     assert single["version"] == "1.70.0"
+    # Under auto, a bare version applies to the one provider the inputs use.
+    vpc_only = MIXED.replace(WIDGET, "")
+    pinned = generate_policy(mixed_store, hcl=vpc_only, version="6.70.0")
+    assert pinned["providers"] == {"aws": "6.70.0"}
 
 
 @pytest.mark.parametrize(

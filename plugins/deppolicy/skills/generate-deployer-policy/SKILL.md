@@ -6,8 +6,10 @@ description: >-
   Spacelift or Terraform Cloud, or any role used for terraform plan/apply/destroy).
   Use when the user asks what IAM permissions their Terraform needs, wants a deployer or
   pipeline policy for a Terraform root module, wants to check whether an existing
-  deployer policy is enough or too broad, or is upgrading the hashicorp/aws provider and
-  wants to know how the deployer's permissions change. Requires the deppolicy
+  deployer policy is enough or too broad, or is upgrading the hashicorp/aws or
+  hashicorp/awscc (AWS Cloud Control) provider and wants to know how the deployer's
+  permissions change. Covers modules using hashicorp/aws, hashicorp/awscc or both.
+  Requires the deppolicy
   MCP server. Not for application runtime roles (Lambda execution, ECS task, instance
   profiles), CloudFormation/CDK/Pulumi, or hand-written IAM policies.
 allowed-tools: >-
@@ -22,8 +24,10 @@ allowed-tools: >-
 # Generate a Terraform deployer IAM policy
 
 The `deppolicy` MCP server (package iac-deployer-policy-mcp) holds the IAM actions every
-hashicorp/aws resource needs per lifecycle phase. It comes from static analysis of the
-provider source and from captured API calls. This skill turns a Terraform root module
+hashicorp/aws and hashicorp/awscc resource needs per lifecycle phase. For hashicorp/aws
+it comes from static analysis of the provider source and from captured API calls. For
+hashicorp/awscc it comes from the Cloud Control API calls the provider makes plus the
+CloudFormation resource handlers' permissions. This skill turns a Terraform root module
 into policy files using that server.
 
 Tools are named by their suffix below (`list_providers`, `generate_policy`, ...). The
@@ -47,9 +51,10 @@ full name depends on how the server was installed, for example
    policies in the account.
 4. **Don't overwrite policy files without asking.** If policy files already exist,
    switch to check/update mode (step 8).
-5. **Say what isn't covered.** The server covers the resources, the S3 state backend
-   and `sts:AssumeRole` for `assume_role` blocks, but only what the configuration shows
-   (step 8, "Not covered"). Every summary names anything left out.
+5. **Say what isn't covered.** The server covers the resources, the S3 state backend,
+   `sts:AssumeRole` for `assume_role` blocks and an awscc provider's `role_arn`, but only
+   what the configuration shows (step 8, "Not covered"). Every summary names anything
+   left out.
 
 ## Workflow
 
@@ -60,7 +65,12 @@ Call `list_providers`.
 - Tool not available or errors: stop (rule 2).
 - Empty list: the database is missing or empty. Tell the user to run
   `deppolicy-ingest fetch-db` (see [references/setup.md](references/setup.md)) and stop.
-- The module uses providers other than `aws` (`azurerm`, `google`, ...): only providers
+- The module uses `hashicorp/awscc` (an `awscc` entry in `required_providers`, or
+  `awscc_*` resources) but `awscc` is not in the list: the database predates awscc
+  support. Tell the user to run `deppolicy-ingest fetch-db --force` (or
+  `deppolicy-ingest run awscc`) and stop, or continue for the aws resources only if they
+  agree and say the awscc ones are left out.
+- The module uses other providers (`azurerm`, `google`, `random`, ...): only providers
   in the list are covered. Say which resources are left out.
 
 ### 2. Find the root module and the provider version
@@ -68,12 +78,20 @@ Call `list_providers`.
 - Root module: the directory the user names, otherwise the current directory if it has
   `*.tf` files with a `terraform`/`provider` block. If several candidates exist (e.g.
   `envs/prod`, `envs/dev`), ask which one, or generate one policy set per module.
-- Version: read `registry.terraform.io/hashicorp/aws` → `version` in
-  `.terraform.lock.hcl`.
-  - Listed in `versions` from `list_providers`: pass it as `version`.
-  - Not listed: pass the newest listed release that is lower than the locked one, and
+- Versions: read `version` of `registry.terraform.io/hashicorp/aws` and of
+  `registry.terraform.io/hashicorp/awscc` in `.terraform.lock.hcl`, for each provider the
+  module uses. For each one:
+  - Listed in that provider's `versions` from `list_providers`: use it.
+  - Not listed: use the newest listed release that is lower than the locked one, and
     tell the user the policy is for that release.
   - No lock file: omit `version` (latest ingested) and say so.
+
+  Pass them as one `version` argument in the per-provider form, e.g.
+  `"aws=6.75.0,awscc=1.112.0"` (or `"aws=6.75.0"` when only aws is used). Leave
+  `provider` unset: `generate_policy` and `check_policy_coverage` default to `auto`, which
+  covers every provider in the database and assigns each resource type by its prefix
+  (`aws_`, `awscc_`). A module mixing both gets **one** call and one policy set. Never
+  call once per provider and merge the results.
 
 ### 3. Choose the input
 
@@ -86,7 +104,7 @@ inline `plan_json`/`hcl` only when the server cannot read the user's files.
 | User has a plan JSON file | `plan_path` + `hcl_dir` |
 | Module can be planned (initialised, AWS credentials work) and the user agrees | make a plan (below), then `plan_path` + `hcl_dir` |
 | No plan possible | `hcl_dir` alone |
-| User lists resource types, or there is no code yet | `resource_types` (e.g. `["aws_s3_bucket", "data.aws_vpc"]`) |
+| User lists resource types, or there is no code yet | `resource_types` (e.g. `["aws_s3_bucket", "data.aws_vpc", "awscc_logs_log_group"]`) |
 
 Always pass `hcl_dir` along with a plan: plan JSON omits ephemeral resources, actions
 and list resources. With a plan, the server only adds those blocks from the HCL, so the
@@ -129,16 +147,27 @@ Call `generate_policy` with the inputs and scoping. The result contains:
 
 - `policies[]`: `name`, `phases`, `attach_to`, `size` (characters, IAM limit 6144) and
   `document`. Large policies are already split (`deployer-1`, `deployer-2`, ...).
-  - `deployer*`: the resources' permissions, `attach_to: provider`;
+  - `deployer*`: the resources' permissions, `attach_to: provider`. For awscc resources
+    these are the Cloud Control actions (`cloudformation:CreateResource`, ...) and,
+    unless the awscc provider sets `role_arn`, the CloudFormation handler permissions;
+  - `deployer-service-role*`: only when `provider "awscc"` sets `role_arn` (a
+    CloudFormation service role that Cloud Control runs the resource handlers as): the
+    awscc resources' handler permissions, `attach_to: service_role`. `deployer` then
+    also grants `iam:PassRole` on that role (`iam:PassedToService`
+    cloudformation.amazonaws.com). The service role must trust
+    `cloudformation.amazonaws.com` (a warning says so);
   - `deployer-backend*`: the S3 state backend (bucket, state key, `.tflock` or DynamoDB
     lock table, KMS key), `attach_to: backend`. It needs `hcl_dir`/`hcl`, since plan
     JSON has no backend block;
   - `deployer-assume-role*`: `sts:AssumeRole` (plus `sts:TagSession` /
-    `sts:SetSourceIdentity`) for `assume_role` in `provider "aws"` and the backend,
-    `attach_to: caller`.
+    `sts:SetSourceIdentity`) for `assume_role` in `provider "aws"` / `provider "awscc"`
+    and the backend, `attach_to: caller`.
 - `principals`: which role each `attach_to` means. `caller` is the identity that runs
   Terraform (e.g. the CI's OIDC role). Otherwise it's the role ARN from an
-  `assume_role` block. With no `assume_role` anywhere, every policy goes on the caller.
+  `assume_role` block. `service_role` is the awscc `role_arn`. With no `assume_role`
+  anywhere, every policy except `deployer-service-role` goes on the caller.
+- `provider` / `providers`: the providers whose resources were covered and the release
+  of each. Name them in the README.
 - `review[]`: grants scoped approximately, each with `reason`, `actions` and
   `resource_types`.
 - `unknown_resource_types`: types not in the database. No permissions were generated
@@ -220,6 +249,9 @@ Some things it can't see or doesn't model:
 - roles assumed outside the configuration: the CI assuming the deployer role, or
   `AWS_PROFILE` role chains. `sts:AssumeRoleWithWebIdentity` needs no permission;
 - later roles in an `assume_role` chain (a warning says so);
+- the trust policy of an awscc service role (`role_arn`); the user must let
+  `cloudformation.amazonaws.com` assume it;
+- `role_arn` or `assume_role` in a module's own provider block (a warning says so);
 - anything the pipeline does besides running Terraform.
 
 Statements for these show up as `excess`. Point them out as expected and never
@@ -227,16 +259,16 @@ recommend removing them. Don't write such permissions yourself: tell the user th
 have to be granted separately.
 
 `check_policy_coverage` checks one set of documents against everything the
-configuration needs; it can't check one principal on its own. If the backend or
-assume-role statements live on a different principal than the resource policy (see
-`attach_to`), pass all of those principals' documents together. Checking one
+configuration needs; it can't check one principal on its own. If the backend,
+assume-role or service-role statements live on a different principal than the resource
+policy (see `attach_to`), pass all of those principals' documents together. Checking one
 principal alone reports the others' grants as missing. Say so rather than reporting
 them as gaps.
 
 **Updating.** Never edit actions inside the user's policy. Instead:
 
 1. Sort the existing statements into **generated statements**, which the generated
-   policies replace (resources, S3 backend, assume-role), and **other statements**
+   policies replace (resources, service role, S3 backend, assume-role), and **other statements**
    (step 8 "Not covered", anything for non-Terraform use), which are kept. If a
    statement mixes both, show it to the user and ask.
 2. Regenerate with `generate_policy` (step 5) into the generated files.
@@ -252,11 +284,13 @@ them as gaps.
 
 ### 9. Provider upgrades
 
-When the user is upgrading hashicorp/aws (or the lock file's version is newer than the
-policy's README says), call `diff_provider_versions` with `from_version`, `to_version`
-and `resource_types` set to the types the module uses (from `resource_types[]` of a
-previous result), with `markdown: true`. Show the added, removed and changed actions,
-then regenerate (step 5) for the new version.
+When the user is upgrading hashicorp/aws or hashicorp/awscc (or the lock file's version
+is newer than the policy's README says), call `diff_provider_versions` with `from_version`,
+`to_version` and `resource_types` set to the types the module uses (from
+`resource_types[]` of a previous result), with `markdown: true`. It takes one provider:
+pass `provider: "awscc"` with the `awscc_*` types, and call it once per upgraded
+provider. Show the added, removed and changed actions, then regenerate (step 5) for the
+new versions.
 
 ## Reporting to the user
 
@@ -272,11 +306,15 @@ Keep it short and in this order:
    cover them separately; check the provider version or report the gap.
 4. `warnings`, especially remote modules not read (suggest a plan) and quota/size
    problems (suggest `separate_phases` or splitting roles).
-5. Where each policy goes: `deployer*` on the `provider` principal, `deployer-backend*`
-   on the `backend` principal, `deployer-assume-role*` on the caller (from
-   `principals`). Then anything not covered (step 8).
+5. Where each policy goes: `deployer*` on the `provider` principal,
+   `deployer-service-role*` on the awscc CloudFormation service role (and that it must
+   trust `cloudformation.amazonaws.com`), `deployer-backend*` on the `backend`
+   principal, `deployer-assume-role*` on the caller (from `principals`). Then anything
+   not covered (step 8).
 6. The verification result from step 7.
 
 To answer "why does it need X?", call `explain_permission` with the action and the
 resource type and relay the arguments and SDK calls it names. For one resource type's
-full list, use `get_resource_permissions`.
+full list, use `get_resource_permissions`. Both take one provider: pass
+`provider: "awscc"` for `awscc_*` types. For awscc, a `cfn_schema` source means the
+action is listed in that resource's CloudFormation handler permissions.

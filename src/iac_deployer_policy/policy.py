@@ -549,21 +549,22 @@ def _select_providers(providers: dict[str, Any], provider: str) -> list[str]:
 
 
 def _resolve_versions(
-    providers: dict[str, Any], selected: list[str], version: str | None
+    providers: dict[str, Any], selected: list[str], version: str | None, used: list[str]
 ) -> dict[str, Version]:
-    """Release per selected provider: the latest, overridden by `version` ('6.75.0' for a
-    single provider, or 'aws=6.75.0,awscc=1.112.0')."""
+    """Release per selected provider: the latest, overridden by `version`: '6.75.0' for
+    the one provider whose resources are covered (`used`), or per provider,
+    'aws=6.75.0,awscc=1.112.0'."""
     resolved = {name: providers[name].versions[-1] for name in selected}
     if not version:
         return resolved
     try:
         if "=" not in version:
-            if len(selected) != 1:
+            if len(used) != 1:
                 raise PolicyInputError(
-                    f"version {version!r} is ambiguous for providers {', '.join(selected)}; "
+                    f"version {version!r} is ambiguous for providers {', '.join(used)}; "
                     "pass e.g. 'aws=6.75.0,awscc=1.112.0'"
                 )
-            resolved[selected[0]] = Version.parse(version)
+            resolved[used[0]] = Version.parse(version)
             return resolved
         for item in version.split(","):
             name, _, value = item.partition("=")
@@ -612,7 +613,8 @@ def _build(
 
     providers = {p.name: p for p in store.list_providers()}
     selected = _select_providers(providers, provider)
-    versions = _resolve_versions(providers, selected, version)
+    if version and "=" in version:  # validate per-provider versions before parsing inputs
+        _resolve_versions(providers, selected, version, selected)
     try:
         phase_list = sorted({Phase(p) for p in phases}, key=list(Phase).index)
     except ValueError as exc:
@@ -663,6 +665,7 @@ def _build(
     owners = {name: _aws_owned(name) for name in selected}
     routed = {key: _route(key[1], selected) for key in usages}
     used = sorted({name for name in routed.values() if name}) or list(selected)
+    versions = _resolve_versions(providers, selected, version, used)
     groups = [[ph] for ph in phase_list] if separate_phases else [phase_list]
     review: dict[str, tuple[set[str], set[str]]] = {}
     unknown_types: list[str] = []

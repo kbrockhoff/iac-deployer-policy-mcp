@@ -1,0 +1,16 @@
+schema_version: "1.1"
+name: generate-mixed-module
+description: >-
+  Generates one deployer policy set for a module using both hashicorp/aws and
+  hashicorp/awscc, where the awscc provider passes a CloudFormation service role.
+tags: [generate, awscc]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: |
+    Our pipeline runs Terraform from ./infra in account 123456789012, region us-east-1.
+    The module uses both the AWS and the AWS Cloud Control (awscc) providers. Create the
+    least-privilege IAM policies the pipeline needs to plan, apply and destroy it. Don't
+    run terraform; work from the configuration files. Use the default output location.
+  allowed_tools: [Read, Glob, Grep, Write, Skill]
+  max_turns: 30
