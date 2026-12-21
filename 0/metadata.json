@@ -1,0 +1,81 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01MAD3VAZH27KEW7SKSB1Y9SB5",
+  "session_id": "11d5cc2a-8f55-4822-9f99-5b51adb7cf68",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-21T20:14:24.375051Z",
+  "branch": "feat/awscc",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "README.md",
+    "intent.md",
+    "src/iac_deployer_policy/ingest/awscc/handler_overrides.yaml",
+    "src/iac_deployer_policy/ingest/awscc/handlers.py",
+    "tests/test_awscc.py"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "03714f693c71",
+  "checkpoint_transcript_start": 2081,
+  "transcript_lines_at_start": 2081,
+  "compact_transcript_start": 201,
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 45992,
+    "cache_read_tokens": 3377027,
+    "output_tokens": 22379,
+    "api_call_count": 26
+  },
+  "session_token_usage": {
+    "input_tokens": 400,
+    "cache_creation_tokens": 465708,
+    "cache_read_tokens": 42549201,
+    "output_tokens": 187133,
+    "api_call_count": 200
+  },
+  "redaction": {
+    "replacements": 67,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 65,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "prompt-skill-claude-code-steward-2026-12-21T19:20:44.398731Z",
+      "event_type": "prompt_invocation",
+      "skill": {
+        "name": "steward"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "prompt_slash_command",
+        "confidence": "explicit"
+      },
+      "turn_id": "4c09d87783ba",
+      "timestamp": "2026-12-21T19:20:44.398731Z",
+      "native": {
+        "command": "/steward"
+      },
+      "collapse": {
+        "target": "user_message",
+        "label": "/steward",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 12
+  }
+}
