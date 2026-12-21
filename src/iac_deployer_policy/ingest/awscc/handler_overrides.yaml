@@ -1,0 +1,105 @@
+# Curated corrections for CloudFormation handler permissions that are not catalog IAM
+# actions (deppolicy-k62). Resource schemas sometimes list API operation names, wrong
+# service prefixes or casing typos instead of the IAM action that authorizes the call.
+#
+# renames: handler permission as written (matched case-insensitively) -> the IAM actions
+#   that authorize it. Every target must be in the action catalog (tests/test_awscc.py
+#   checks this against the published database); renamed permissions get medium
+#   confidence and a detail naming the original.
+# ignore: permissions that cannot be granted, by reason. They are dropped without a
+#   warning. Anything in neither list stays an ingest warning: review those, then add
+#   them here.
+#
+# Whole-service grants (service:*) are never expanded and never listed here.
+
+renames:
+  # S3 API operation names -> the IAM actions that authorize them.
+  s3:DeleteBucketAnalyticsConfiguration: [s3:PutAnalyticsConfiguration]
+  s3:DeleteBucketCors: [s3:PutBucketCORS]
+  s3:DeleteBucketEncryption: [s3:PutEncryptionConfiguration]
+  s3:PutBucketEncryption: [s3:PutEncryptionConfiguration]
+  s3:DeleteBucketLifecycle: [s3:PutLifecycleConfiguration]
+  s3:DeleteBucketMetricsConfiguration: [s3:PutMetricsConfiguration]
+  s3:DeleteBucketReplication: [s3:PutReplicationConfiguration]
+  s3:PutBucketReplication: [s3:PutReplicationConfiguration]
+  s3:PutObjectLockConfiguration: [s3:PutBucketObjectLockConfiguration]
+  s3:GetBucketNotificationConfiguration: [s3:GetBucketNotification]
+  s3:PutBucketNotificationConfiguration: [s3:PutBucketNotification]
+  s3:HeadBucket: [s3:ListBucket]
+  s3:HeadObject: [s3:GetObject]
+  s3:GetObjectMetadata: [s3:GetObject]
+  s3:DoesObjectExist: [s3:GetObject]
+  s3:ListObjects: [s3:ListBucket]
+  s3:ListObjectsV2: [s3:ListBucket]
+  s3:ListBuckets: [s3:ListAllMyBuckets]
+  s3-outposts:DeleteBucketTagging: [s3-outposts:PutBucketTagging]
+  # EC2 API names (singular forms, permissions sub-operations).
+  ec2:DeleteVpcEndpoint: [ec2:DeleteVpcEndpoints]
+  ec2:DescribeVpcEndpoint: [ec2:DescribeVpcEndpoints]
+  ec2:CreateVpcEndpointServicePermissions: [ec2:ModifyVpcEndpointServicePermissions]
+  ec2:DeleteVpcEndpointServicePermissions: [ec2:ModifyVpcEndpointServicePermissions]
+  # API Gateway authorizes tag operations with HTTP-verb actions on the tags resource.
+  apigateway:GetTags: [apigateway:GET]
+  apigateway:TagResource: [apigateway:PUT]
+  apigateway:UntagResource: [apigateway:DELETE]
+  # Wrong service or action names.
+  iam:DescribeOrganization: [organizations:DescribeOrganization]
+  kms:ReEncrypt: [kms:ReEncryptFrom, kms:ReEncryptTo]
+  lambda:Invoke: [lambda:InvokeFunction]
+  lambda:GetLayerVersionByArn: [lambda:GetLayerVersion]
+  lambda:TagResource20170331v2: [lambda:TagResource]
+  lambda:UntagResource20170331v2: [lambda:UntagResource]
+  cloudfront:CreateDistributionWithTags: [cloudfront:CreateDistribution, cloudfront:TagResource]
+  network-firewall:ListTagsForResources: [network-firewall:ListTagsForResource]
+  sagemaker:ListMonitoringSchedule: [sagemaker:ListMonitoringSchedules]
+  # Amazon EFS's IAM prefix is elasticfilesystem.
+  efs:CreateFileSystem: [elasticfilesystem:CreateFileSystem]
+  efs:DeleteFileSystem: [elasticfilesystem:DeleteFileSystem]
+  efs:DeleteMountTarget: [elasticfilesystem:DeleteMountTarget]
+  efs:DescribeMountTargets: [elasticfilesystem:DescribeMountTargets]
+  # Step Functions' IAM prefix is states.
+  stepfunctions:DescribeStateMachine: [states:DescribeStateMachine]
+  stepfunctions:StartExecution: [states:StartExecution]
+  stepfunctions:StopExecution: [states:StopExecution]
+  stepfunctions:TagResource: [states:TagResource]
+  # Route 53 Resolver query logging and DNSSEC use the route53resolver prefix.
+  resolverquerylogging:CreateConfig: [route53resolver:CreateResolverQueryLogConfig]
+  resolverquerylogging:DeleteConfig: [route53resolver:DeleteResolverQueryLogConfig]
+  resolverquerylogging:GetConfig: [route53resolver:GetResolverQueryLogConfig]
+  resolverquerylogging:ListConfig: [route53resolver:ListResolverQueryLogConfigs]
+  resolverquerylogging:AssociateConfig: [route53resolver:AssociateResolverQueryLogConfig]
+  resolverquerylogging:DisassociateConfig: [route53resolver:DisassociateResolverQueryLogConfig]
+  resolverquerylogging:GetConfigAssociation: [route53resolver:GetResolverQueryLogConfigAssociation]
+  resolverquerylogging:ListConfigAssociation: [route53resolver:ListResolverQueryLogConfigAssociations]
+  resolverquerylogging:ListConfigAssociations: [route53resolver:ListResolverQueryLogConfigAssociations]
+  resolverdnssec:CreateConfig: [route53resolver:UpdateResolverDnssecConfig]
+  resolverdnssec:DeleteConfig: [route53resolver:UpdateResolverDnssecConfig]
+  resolverdnssec:GetConfig: [route53resolver:GetResolverDnssecConfig]
+  resolverdnssec:ListConfig: [route53resolver:ListResolverDnssecConfigs]
+
+ignore:
+  # Services AWS retired; their actions left the IAM service reference.
+  retired service:
+    - evidently:*
+    - iotevents:*
+  # Prefixes that are internal to AWS or placeholders, not grantable IAM actions.
+  not a public IAM action:
+    - autoloop:*
+    - initech:*
+    - managed-fleets:*
+    - noservice:*
+    - quickbeam:*
+    - quickbeam-admin:*
+    - redshiftchannelmanagement:*
+    - backup-storage:Mount
+    - acm:CreateCertificateRelation
+    - acm:RemoveCertificateRelation
+  # IAM has no such action; the call it stands for needs none from the deployer.
+  not an IAM action:
+    - iam:AcquireRole
+    - iam:AssumeRole
+  # An S3 access-log operation name. AWS::Logs::LogGroup / AccountPolicy list it with
+  # logs:CreateLogDelivery for audit findings, which the log delivery service writes to
+  # S3 itself; mapping it to s3:PutObject would grant writes to every bucket.
+  delivered by the service:
+    - s3:REST.PUT.OBJECT

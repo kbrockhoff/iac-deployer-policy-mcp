@@ -285,8 +285,10 @@ the analyzer reports the Cloud Control calls each operation makes
 handlers those calls invoke. The ingest then stores those handlers' permissions from the
 resource schemas bundled in the `terraform-provider-awscc` checkout (provenance
 `cfn_schema`). Wildcards such as `ec2:Describe*` are expanded against the catalog.
-`service:*` grants and actions missing from the catalog are skipped and listed in the
-warnings. Tagging actions depend on the tag argument, and `iam:PassRole` depends on the
+Handler permissions that aren't IAM actions (API names such as `s3:HeadBucket`, wrong
+prefixes such as `efs:`) are mapped to the actions that authorize them by a curated list.
+`service:*` grants and other actions missing from the catalog are skipped and listed in
+the warnings. Tagging actions depend on the tag argument, and `iam:PassRole` depends on the
 resource's role arguments and is scoped to them.
 
 ```bash

@@ -1,5 +1,7 @@
 """hashicorp/awscc: CloudFormation handler permissions and the awscc ingest adapter."""
 
+from pathlib import Path
+
 import pytest
 
 import iac_deployer_policy.ingest.awscc as awscc
@@ -295,7 +297,7 @@ def test_wildcards_are_expanded_and_bad_entries_warned_once():
     assert origins[("read", "widget:ListWidgets")] == {("handlers.list", "high")}
     assert warnings == (
         "handler permission ec2:Nothing*: matches no catalog action (AWS::Widget::Widget)",
-        "handler permission s3:*: grants the whole service (AWS::Widget::Widget)",
+        "handler permission s3:*: grants the whole service (not expanded) (AWS::Widget::Widget)",
         "handler permission widget:Unknown: not in the action catalog (AWS::Widget::Widget)",
     )
 
@@ -314,6 +316,79 @@ def test_warnings_list_at_most_three_types():
         "handler permission x:Y: not in the action catalog "
         "(AWS::Widget::W0, AWS::Widget::W1, AWS::Widget::W2 and 2 more)",
     )
+
+
+def test_curated_overrides_rename_and_ignore():
+    from iac_deployer_policy.ingest.awscc.handlers import Overrides
+
+    overrides = Overrides(
+        {
+            "renames": {
+                "widget:unknown": ["widget:DeleteWidget", "ec2:DescribeVpcs"],
+                "widget:Bogus": ["widget:NotInCatalog"],
+            },
+            "ignore": {"internal": ["ec2:Nothing*", "x:*"]},
+        }
+    )
+    rts = [dict(rt) for rt in DOCUMENT["resource_types"]]
+    rts[0] = {
+        **rts[0],
+        "cloudformation": {
+            **CLOUDFORMATION,
+            "handlers": {**CLOUDFORMATION["handlers"], "read": ["widget:Bogus", "X:Y"]},
+        },
+    }
+    specs, warnings = parse_handler_permissions(
+        {**DOCUMENT, "resource_types": rts}, RESOURCE_TYPES, CATALOG.services, overrides
+    )
+    _, origins = _by(specs)
+    # widget:Unknown (delete handler) became the two curated targets, medium confidence.
+    assert origins[("delete", "ec2:DescribeVpcs")] == {
+        ("handlers.delete (listed as widget:Unknown)", "medium")
+    }
+    # widget:DeleteWidget is also listed as itself: the high-confidence origin wins.
+    assert origins[("delete", "widget:DeleteWidget")] == {("handlers.delete", "high")}
+    assert warnings == (
+        "handler permission s3:*: grants the whole service (not expanded) (AWS::Widget::Widget)",
+        "handler permission widget:Bogus: curated rename target not in the action catalog "
+        "(AWS::Widget::Widget)",
+    )
+
+
+def test_shipped_overrides_are_well_formed():
+    from iac_deployer_policy.ingest.awscc.handlers import curated_overrides
+
+    overrides = curated_overrides()
+    assert overrides.renames["s3:headbucket"] == ["s3:ListBucket"]
+    assert overrides.ignored("evidently:CreateProject") == "retired service"
+    assert overrides.ignored("s3:GetObject") is None
+    for written, targets in overrides.renames.items():
+        assert targets and all(":" in t and "*" not in t for t in targets), written
+        assert not written.endswith(":*"), "whole-service grants are never curated"
+    assert not set(overrides.renames) & set(overrides.ignore)
+
+
+def test_shipped_override_targets_are_in_the_catalog():
+    """Every rename target is a real IAM action (against a real database)."""
+    import os
+
+    from iac_deployer_policy.db import PermissionStore, connect
+    from iac_deployer_policy.ingest.awscc.handlers import curated_overrides
+
+    db = os.environ.get("DEPPOLICY_DB_CHECK")
+    if not db:
+        pytest.skip("set DEPPOLICY_DB_CHECK to a database with the AWS catalog")
+    store = PermissionStore(connect(Path(db), read_only=True))
+    actions = {a.lower() for a in store.catalog_actions("aws")}
+    missing = {
+        (written, t)
+        for written, targets in curated_overrides().renames.items()
+        for t in targets
+        if t.lower() not in actions
+    }
+    assert not missing
+    already = {w for w in curated_overrides().renames if w in actions}
+    assert not already, "renamed permissions that are catalog actions are never renamed"
 
 
 # -- adapter and ingest -----------------------------------------------------------------

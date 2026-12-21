@@ -168,8 +168,13 @@ The same pipeline covers both layers:
 - **Handler permissions** are stored as permission rows with provenance `cfn_schema`
   (detail: the schema path and handler) and validated against the AWS action catalog.
   Matching is case-insensitive. Wildcards such as `ec2:Describe*` are expanded to
-  matching catalog actions, with medium confidence. `service:*` grants and actions
-  missing from the catalog are skipped and reported once per action in the ingest
+  matching catalog actions, with medium confidence. Permissions missing from the
+  catalog are first looked up in a curated override list
+  (`ingest/awscc/handler_overrides.yaml`): misnamed ones (S3 API operation names, wrong
+  service prefixes, typos) are renamed to the IAM actions that authorize them, with
+  medium confidence, and ones that cannot be granted (retired services, internal
+  prefixes) are dropped. `service:*` grants are never expanded or curated. They and the
+  remaining uncatalogued actions are skipped and reported once per action in the ingest
   warnings.
 - **Precision rules** (the schemas list handler permissions without conditions):
   - Tagging actions (catalog access level `Tagging`) that the schema lists under
