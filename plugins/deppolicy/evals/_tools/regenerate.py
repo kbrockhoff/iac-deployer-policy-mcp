@@ -19,7 +19,7 @@ from iac_deployer_policy.db import PermissionStore, connect
 EVALS = Path(__file__).resolve().parents[1]
 MODULE = EVALS / "_module"
 VERSION = "6.75.0"
-SCOPE = {"account": "123456789012", "region": "us-east-1", "version": VERSION}
+SCOPE = {"account": "123456789012", "region": "us-east-1", "provider": "aws", "version": VERSION}
 
 # case -> {mocked tool: canned result name}
 CASES = {

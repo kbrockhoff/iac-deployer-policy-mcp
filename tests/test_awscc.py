@@ -526,3 +526,151 @@ def test_awscc_terraform_access_opt_out(empty_store, adapter):
     result = generate_policy(empty_store, hcl=hcl, provider="awscc", terraform_access=False)
     assert set(_policies(result)) == {"deployer"}
     assert "widget:CreateWidget" in _grants(result, "deployer")
+
+
+# -- modules mixing hashicorp/aws and hashicorp/awscc (deppolicy-dbk) -------------------------
+
+AWS_V = Version(6, 75, 0)
+MIXED = (
+    WIDGET
+    + """
+resource "aws_vpc" "v" {
+  cidr_block = "10.0.0.0/16"
+}
+"""
+)
+
+
+@pytest.fixture
+def mixed_store(empty_store, adapter):
+    """awscc (ingested) plus a hand-made aws release with aws_vpc, sharing the catalog."""
+    store = empty_store
+    ingest(store, adapter)
+    with store.transaction():
+        store.upsert_provider("aws", "registry.terraform.io/hashicorp/aws", "aws")
+        store.add_version("aws", Version(6, 70, 0))
+        store.add_version("aws", AWS_V)
+        store.upsert_resource_type("aws", "aws_vpc", since=Version(6, 70, 0))
+        for op, action in [
+            (Operation.CREATE, "ec2:CreateVpc"),
+            (Operation.READ, "ec2:DescribeVpcs"),
+        ]:
+            store.add_permission(
+                "aws",
+                "aws_vpc",
+                op,
+                action,
+                since=Version(6, 70, 0),
+                source="manual",
+                confidence="high",
+            )
+    return store
+
+
+def _actions(result):
+    return {a for p in result["policies"] for s in p["document"]["Statement"] for a in s["Action"]}
+
+
+def test_auto_covers_both_providers_in_one_policy(mixed_store):
+    result = generate_policy(mixed_store, hcl=MIXED)  # provider defaults to auto
+    assert result["provider"] == "aws,awscc"
+    assert result["version"] is None
+    assert result["providers"] == {"aws": "6.75.0", "awscc": "1.70.0"}
+    assert result["unknown_resource_types"] == []
+    actions = _actions(result)
+    assert {"ec2:CreateVpc", "widget:CreateWidget", "cloudformation:CreateResource"} <= actions
+    assert {r["resource_type"] for r in result["resource_types"]} == {
+        "aws_vpc",
+        "awscc_widget_widget",
+    }
+
+
+def test_single_provider_output_is_unchanged_under_auto(mixed_store):
+    result = generate_policy(mixed_store, hcl=WIDGET)
+    assert (result["provider"], result["version"]) == ("awscc", "1.70.0")
+    assert result["providers"] == {"awscc": "1.70.0"}
+
+
+def test_explicit_provider_still_limits_coverage(mixed_store):
+    result = generate_policy(mixed_store, hcl=MIXED, provider="aws")
+    assert result["unknown_resource_types"] == ["awscc_widget_widget"]
+    assert "widget:CreateWidget" not in _actions(result)
+    listed = generate_policy(mixed_store, hcl=MIXED, provider="awscc, aws")
+    assert listed["provider"] == "aws,awscc"
+
+
+def test_per_provider_versions(mixed_store):
+    result = generate_policy(mixed_store, hcl=MIXED, version="aws=6.70.0, awscc=1.70.0")
+    assert result["providers"] == {"aws": "6.70.0", "awscc": "1.70.0"}
+    single = generate_policy(mixed_store, hcl=WIDGET, provider="awscc", version="1.70.0")
+    assert single["version"] == "1.70.0"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"version": "6.75.0"}, "ambiguous"),
+        ({"version": "google=1.0.0"}, "not a selected provider"),
+        ({"provider": "aws,google"}, "unknown or empty provider 'google'"),
+        ({"provider": " , "}, "provider is empty"),
+    ],
+)
+def test_provider_and_version_errors(mixed_store, kwargs, message):
+    from iac_deployer_policy.policy import PolicyInputError
+
+    with pytest.raises(PolicyInputError, match=message):
+        generate_policy(mixed_store, hcl=MIXED, **kwargs)
+
+
+def test_mixed_plan_and_terraform_access(mixed_store):
+    from test_policy import plan
+
+    doc = plan(
+        {"address": "aws_vpc.v", "after": {"cidr_block": "10.0.0.0/16"}},
+        {"address": "awscc_widget_widget.w", "after": {"widget_name": "w"}},
+        {"address": "random_id.r"},
+    )
+    doc["resource_changes"][1]["provider_name"] = SOURCE
+    doc["resource_changes"][2]["provider_name"] = "registry.terraform.io/hashicorp/random"
+    role = "arn:aws:iam::123456789012:role/deployer"
+    doc["configuration"]["provider_config"] = {
+        "aws": {
+            "name": "aws",
+            "full_name": "registry.terraform.io/hashicorp/aws",
+            "expressions": {"assume_role": [{"role_arn": {"constant_value": role}}]},
+        },
+        "awscc": {
+            "name": "awscc",
+            "full_name": SOURCE,
+            "expressions": {"role_arn": {"constant_value": SERVICE_ROLE}},
+        },
+    }
+    result = generate_policy(mixed_store, plan_json=doc)
+    assert result["provider"] == "aws,awscc"
+    assert any("random_id.r: provider" in w for w in result["warnings"])
+    names = {p["name"] for p in result["policies"]}
+    assert names == {"deployer", "deployer-service-role", "deployer-assume-role"}
+    # awscc configuration has no assume_role: it runs as the caller, aws as the role.
+    assert result["principals"]["provider"] == sorted([role, "caller"])
+    assert any("run as different principals" in w for w in result["warnings"])
+    assert result["principals"]["service_role"] == [SERVICE_ROLE]
+    assert "ec2:CreateVpc" in _grants(result, "deployer")
+    assert "widget:CreateWidget" in _grants(result, "deployer-service-role")
+
+
+def test_awscc_blocks_ignored_without_awscc_resources(mixed_store):
+    hcl = f'provider "awscc" {{\n  role_arn = "{SERVICE_ROLE}"\n}}\n' + MIXED.replace(WIDGET, "")
+    result = generate_policy(mixed_store, hcl=hcl)
+    assert result["provider"] == "aws"
+    assert "service_role" not in result["principals"]
+    assert "iam:PassRole" not in _actions(result)
+
+
+def test_coverage_with_both_providers(mixed_store):
+    from iac_deployer_policy.coverage import check_policy_coverage
+
+    generated = generate_policy(mixed_store, hcl=MIXED)
+    documents = [p["document"] for p in generated["policies"]]
+    result = check_policy_coverage(mixed_store, documents, hcl=MIXED)
+    assert result["providers"] == {"aws": "6.75.0", "awscc": "1.70.0"}
+    assert result["summary"]["sufficient"]

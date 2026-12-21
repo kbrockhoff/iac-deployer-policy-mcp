@@ -61,7 +61,24 @@ def create_server(store: PermissionStore) -> FastMCP:
         str,
         Field(
             description="Provider short name from list_providers: 'aws' (hashicorp/aws) or "
-            "'awscc' (hashicorp/awscc, AWS Cloud Control). One provider per call."
+            "'awscc' (hashicorp/awscc, AWS Cloud Control)."
+        ),
+    ]
+    PolicyProviderArg = Annotated[
+        str,
+        Field(
+            description="Providers whose resources to cover: 'auto' (every provider in "
+            "list_providers; each resource type goes to the provider its prefix names, "
+            "aws_ or awscc_), one name, or a comma-separated list such as 'aws,awscc'. "
+            "Modules using both hashicorp/aws and hashicorp/awscc get one policy."
+        ),
+    ]
+    PolicyVersionArg = Annotated[
+        str | None,
+        Field(
+            description="Provider release, e.g. '6.75.0' when one provider is covered, or "
+            "per provider: 'aws=6.75.0,awscc=1.112.0'. Defaults to each provider's latest "
+            "ingested release."
         ),
     ]
     VersionArg = Annotated[
@@ -252,8 +269,8 @@ def create_server(store: PermissionStore) -> FastMCP:
             Field(description="Collapse actions to service:* (less least-privilege)."),
         ] = False,
         terraform_access: TerraformAccessArg = True,
-        provider: ProviderArg = "aws",
-        version: VersionArg = None,
+        provider: PolicyProviderArg = "auto",
+        version: PolicyVersionArg = None,
     ) -> dict[str, Any]:
         """Generate least-privilege IAM policy documents for a Terraform deployer role.
 
@@ -329,8 +346,8 @@ def create_server(store: PermissionStore) -> FastMCP:
             str | None, Field(description="Resource name prefix the role is meant for.")
         ] = None,
         terraform_access: TerraformAccessArg = True,
-        provider: ProviderArg = "aws",
-        version: VersionArg = None,
+        provider: PolicyProviderArg = "auto",
+        version: PolicyVersionArg = None,
     ) -> dict[str, Any]:
         """Check whether an existing IAM policy lets a Terraform deployer manage the given
         resources, and what it grants beyond that.

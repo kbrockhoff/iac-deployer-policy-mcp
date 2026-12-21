@@ -61,6 +61,8 @@ ATTACH_TO = {
 PROVIDERS = frozenset({"aws", "awscc"})
 """Providers whose configuration (assume_role, backend) this module models."""
 CLOUDFORMATION_SERVICE = "cloudformation.amazonaws.com"
+PROVIDER_KEY = "__provider"
+"""Key under which a collected provider configuration records its provider's name."""
 HANDLER_SOURCE = "cfn_schema"
 
 ALL = frozenset({"plan", "apply", "destroy"})
@@ -86,10 +88,15 @@ class AccessConfig:
     """What the inputs say about the backend and the provider's configurations."""
 
     provider: str = "aws"
-    """The provider whose `provider` blocks are read ('aws' or 'awscc')."""
+    """The providers whose `provider` blocks are read, comma-separated ('aws',
+    'aws,awscc')."""
+    in_use: list[str] = field(default_factory=list)
+    """Providers the policy covers resources of (default: all of `provider`). One without
+    a configuration block runs as the caller."""
     backend_type: str | None = None
     backend: dict[str, Any] = field(default_factory=dict)
     providers: list[dict[str, Any]] = field(default_factory=list)
+    """Provider configurations; each records its provider's name under PROVIDER_KEY."""
     module_providers: list[str] = field(default_factory=list)
     """Module-level provider configurations (from a plan) that assume roles."""
     plan_providers: bool = False
@@ -106,8 +113,9 @@ class AccessConfig:
             return
         for entry in parsed.get("provider") or []:
             for raw_name, body in entry.items():
-                if _hcl_value(raw_name) == self.provider:
-                    self.providers.append(_clean(_hcl_value(body)))
+                name = _hcl_value(raw_name)
+                if name in self.names:
+                    self.providers.append({**_clean(_hcl_value(body)), PROVIDER_KEY: name})
 
     def add_init_state(self, directory: Path) -> None:
         """Overlay the backend configuration `terraform init` recorded, if any."""
@@ -125,24 +133,38 @@ class AccessConfig:
             if value is not None:
                 self.backend[key] = value
 
-    def add_plan(self, plan: dict[str, Any], provider_source: str) -> None:
-        """Collect the root module's provider configurations from a plan."""
+    @property
+    def names(self) -> list[str]:
+        return [n.strip() for n in self.provider.split(",") if n.strip()]
+
+    def add_plan(self, plan: dict[str, Any], sources: dict[str, str] | str) -> None:
+        """Collect the root module's provider configurations from a plan. `sources` maps
+        provider names to their sources ('hashicorp/aws'); a lone source is for
+        `provider`."""
+        if isinstance(sources, str):
+            sources = {self.provider: sources}
         configs = (plan.get("configuration") or {}).get("provider_config") or {}
         self.plan_providers = True
         self.providers = []
         for key, c in sorted(configs.items()):
-            if not (
-                c.get("full_name", "").endswith(provider_source) or c.get("name") == self.provider
-            ):
+            name = next(
+                (
+                    n
+                    for n, source in sources.items()
+                    if c.get("full_name", "").endswith(source) or c.get("name") == n
+                ),
+                None,
+            )
+            if name is None:
                 continue
             expressions = _expression(c.get("expressions") or {})
             if ":" in key:  # module-level configurations are keyed "module.x:aws"
                 if _blocks(expressions.get("assume_role")) or (
-                    self.provider == "awscc" and _is_set(expressions.get("role_arn"))
+                    name == "awscc" and _is_set(expressions.get("role_arn"))
                 ):
                     self.module_providers.append(key)
                 continue
-            self.providers.append({**expressions, "alias": c.get("alias")})
+            self.providers.append({**expressions, "alias": c.get("alias"), PROVIDER_KEY: name})
 
 
 def _clean(value: Any) -> Any:
@@ -275,14 +297,11 @@ def service_roles(cfg: AccessConfig) -> tuple[list[str], bool]:
 
     Resources cannot be told apart by provider configuration, so handler permissions go
     to the service role only when every configuration passes one."""
-    if cfg.provider != "awscc":
+    if "awscc" not in (cfg.in_use or cfg.names):
         return [], False
-    roles = [
-        _known(p.get("role_arn")) or UNKNOWN_ROLE
-        for p in cfg.providers
-        if _is_set(p.get("role_arn"))
-    ]
-    every = bool(cfg.providers) and len(roles) == len(cfg.providers)
+    awscc = [p for p in cfg.providers if p.get(PROVIDER_KEY) == "awscc"]
+    roles = [_known(p.get("role_arn")) or UNKNOWN_ROLE for p in awscc if _is_set(p.get("role_arn"))]
+    every = bool(awscc) and len(roles) == len(awscc)
     return sorted(set(roles)), every
 
 
@@ -305,11 +324,15 @@ def requirements(
     reqs: list[Requirement] = []
     warnings: list[str] = []
     provider_roles: list[str] = []
-    for provider in cfg.providers:
+    in_use = cfg.in_use or cfg.names
+    configured = [p for p in cfg.providers if p.get(PROVIDER_KEY, cfg.names[0]) in in_use]
+    for provider in configured:
         alias = _known(provider.get("alias"))
-        name = f"provider.{cfg.provider}{'.' + alias if alias else ''}"
+        kind = provider.get(PROVIDER_KEY, cfg.names[0])
+        name = f"provider.{kind}{'.' + alias if alias else ''}"
         label = f"{name}.assume_role"
-        reqs += _pass_service_role(provider, f"{name}.role_arn", scope)
+        if kind == "awscc":
+            reqs += _pass_service_role(provider, f"{name}.role_arn", scope)
         found, principal, warns = _assume(
             _blocks(provider.get("assume_role")),
             label,
@@ -319,23 +342,29 @@ def requirements(
         reqs += found
         warnings += warns
         provider_roles.append(principal or CALLER)
-    if not cfg.providers:
-        provider_roles.append(CALLER)
+    if any(n not in {p.get(PROVIDER_KEY, cfg.names[0]) for p in configured} for n in in_use):
+        provider_roles.append(CALLER)  # a provider without a configuration block
     for key in cfg.module_providers:
         warnings.append(
             f"provider {key}: assume_role or role_arn in a module's provider configuration "
             "is not covered; grant its sts:AssumeRole / iam:PassRole separately"
         )
+    if len(in_use) > 1 and len(set(provider_roles)) > 1:
+        warnings.append(
+            f"providers {', '.join(in_use)} run as different principals; the deployer "
+            "policy covers all of their resources and goes on each (generate one policy per "
+            "provider to separate them)"
+        )
     cfn_roles, every = service_roles(cfg)
     if cfn_roles and not every:
         warnings.append(
-            f"provider.{cfg.provider}: only some configurations set role_arn; the handler "
+            "provider.awscc: only some configurations set role_arn; the handler "
             "permissions are granted both to the provider's principal and to the service "
             "role"
         )
     if cfn_roles:
         warnings.append(
-            f"provider.{cfg.provider}.role_arn: the service role must trust "
+            "provider.awscc.role_arn: the service role must trust "
             f"{CLOUDFORMATION_SERVICE} (sts:AssumeRole) to run the resource handlers"
         )
 

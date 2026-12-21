@@ -220,9 +220,12 @@ absolute paths: relative paths resolve against the server's working directory.
 The database holds the permissions for every resource, data source, ephemeral resource,
 list resource and action in the current `hashicorp/aws` provider release, and for every
 resource, data source and list resource in the current `hashicorp/awscc` (AWS Cloud
-Control) release. Pass `provider: "awscc"` to the tools for `awscc_*` resource types; a
-policy covers one provider per call. From a source checkout, prefix the commands below
-with `uv run`.
+Control) release. By default (`provider: "auto"`), `generate_policy` and
+`check_policy_coverage` cover both providers in one policy: each resource type goes to
+the provider its prefix names (`aws_`, `awscc_`). You can also limit them with
+`provider: "aws"`, `"awscc"` or `"aws,awscc"`. Pin releases with
+`version: "aws=6.75.0,awscc=1.112.0"`. The other tools take a single `provider`
+(default `aws`). From a source checkout, prefix the commands below with `uv run`.
 
 ### Download the prebuilt database (quickest)
 

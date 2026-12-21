@@ -179,7 +179,11 @@ The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
   (`generate_policy`) takes resource types, `terraform show -json` plans (argument
   presence from the plan's configuration, target ARNs from planned values) or HCL, and
   emits deterministic, size-split IAM documents with ARN scoping, conditions and a
-  `review` list for approximate scoping. `coverage.py` (`check_policy_coverage`) reuses
+  `review` list for approximate scoping. `provider` is `auto` by default (every ingested
+  provider; `_route` assigns each resource type by its longest `<provider>_` prefix), one
+  name or a comma-separated list. `version` is a release, or per provider
+  (`aws=6.75.0,awscc=1.112.0`). Results report `provider` (comma-joined, the providers
+  actually used), `version` (only when one is used) and `providers`. `coverage.py` (`check_policy_coverage`) reuses
   the same requirements (`policy._build`) to evaluate an existing policy: missing,
   partial, denied, conditional, over-scoped grants and excess actions (wildcards
   expanded against the catalog). `terraform_access.py` adds what Terraform itself
