@@ -57,7 +57,13 @@ def create_server(store: PermissionStore) -> FastMCP:
             "'action.' for an action (e.g. 'action.aws_lambda_invoke')."
         ),
     ]
-    ProviderArg = Annotated[str, Field(description="Provider short name from list_providers.")]
+    ProviderArg = Annotated[
+        str,
+        Field(
+            description="Provider short name from list_providers: 'aws' (hashicorp/aws) or "
+            "'awscc' (hashicorp/awscc, AWS Cloud Control). One provider per call."
+        ),
+    ]
     VersionArg = Annotated[
         str | None,
         Field(description="Provider release, e.g. '6.75.0'. Defaults to the latest ingested."),

@@ -210,8 +210,11 @@ absolute paths: relative paths resolve against the server's working directory.
 ## Getting a local database
 
 The database holds the permissions for every resource, data source, ephemeral resource,
-list resource and action in the current `hashicorp/aws` provider release. From a source
-checkout, prefix the commands below with `uv run`.
+list resource and action in the current `hashicorp/aws` provider release, and for every
+resource, data source and list resource in the current `hashicorp/awscc` (AWS Cloud
+Control) release. Pass `provider: "awscc"` to the tools for `awscc_*` resource types; a
+policy covers one provider per call. From a source checkout, prefix the commands below
+with `uv run`.
 
 ### Download the prebuilt database (quickest)
 
@@ -261,11 +264,28 @@ deppolicy-ingest run aws --diff-out changes.md    # write the permission diff vs
 deppolicy-ingest run aws --sdk-calls calls.json   # use existing analyzer output instead of running it
 ```
 
+`run awscc` ingests the AWS Cloud Control provider into the same database, with the same
+catalog and options. Its resources are generated wrappers over the Cloud Control API, so
+the analyzer reports the Cloud Control calls each operation makes
+(`cloudformation:CreateResource`, `GetResource`, ...) and the CloudFormation resource
+handlers those calls invoke. The ingest then stores those handlers' permissions from the
+resource schemas bundled in the `terraform-provider-awscc` checkout (provenance
+`cfn_schema`). Wildcards such as `ec2:Describe*` are expanded against the catalog.
+`service:*` grants and actions missing from the catalog are skipped and listed in the
+warnings. Tagging actions depend on the tag argument, and `iam:PassRole` depends on the
+resource's role arguments and is scoped to them.
+
+```bash
+deppolicy-ingest run awscc --db ./deppolicy.sqlite
+```
+
 To produce analyzer output separately:
 
 ```bash
 cd analyzer
 go run ./cmd/tfsdkcalls -dir <provider-checkout> -version 6.75.0 -git-ref v6.75.0 -out calls.json
+go run ./cmd/tfsdkcalls -dir <awscc-checkout> -provider registry.terraform.io/hashicorp/awscc \
+  -version 1.70.0 -git-ref v1.70.0 -out awscc.json
 ```
 
 See [CLAUDE.md](https://github.com/kbrockhoff/iac-deployer-policy-mcp/blob/main/CLAUDE.md)

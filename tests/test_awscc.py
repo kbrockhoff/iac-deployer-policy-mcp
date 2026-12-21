@@ -1,0 +1,404 @@
+"""hashicorp/awscc: CloudFormation handler permissions and the awscc ingest adapter."""
+
+import pytest
+
+import iac_deployer_policy.ingest.awscc as awscc
+from iac_deployer_policy.db import Operation, Phase, Version
+from iac_deployer_policy.ingest.awscc.handlers import parse_handler_permissions
+from iac_deployer_policy.ingest.base import (
+    AttributeSpec,
+    Catalog,
+    CatalogAction,
+    CatalogOperation,
+    CatalogResourceType,
+    CatalogSdkMethod,
+    CatalogService,
+    Release,
+    ResourceTypeSpec,
+)
+from iac_deployer_policy.ingest.registry import ADAPTERS, get_adapter
+from iac_deployer_policy.ingest.runner import ingest
+from iac_deployer_policy.policy import generate_policy
+
+SOURCE = "registry.terraform.io/hashicorp/awscc"
+V1 = Version(1, 70, 0)
+SCHEMA = "internal/service/cloudformation/schemas/AWS_Widget_Widget.json"
+
+
+def _cc_operation(name: str) -> CatalogOperation:
+    # The catalog maps Cloud Control operations to cloudformation:<Op> plus iam:PassRole
+    # (needed only when a RoleArn is passed).
+    method = CatalogSdkMethod("Boto3", "cloudcontrol", name)
+    return CatalogOperation(name, (f"cloudformation:{name}", "iam:PassRole"), (method,))
+
+
+CC_OPS = (
+    "CreateResource",
+    "GetResource",
+    "UpdateResource",
+    "DeleteResource",
+    "ListResources",
+)
+
+CATALOG = Catalog(
+    services=(
+        CatalogService(
+            prefix="cloudformation",
+            name="AWS CloudFormation",
+            actions=tuple(
+                CatalogAction(op, access_level="Write" if "Resource" in op else "Read")
+                for op in (*CC_OPS, "GetResourceRequestStatus")
+            ),
+            operations=(
+                *(_cc_operation(op) for op in CC_OPS),
+                CatalogOperation(
+                    "GetResourceRequestStatus",
+                    ("cloudformation:GetResourceRequestStatus",),
+                    (CatalogSdkMethod("Boto3", "cloudcontrol", "get_resource_request_status"),),
+                ),
+            ),
+        ),
+        CatalogService(
+            prefix="iam",
+            name="AWS IAM",
+            resource_types=(
+                CatalogResourceType("role", "arn:${Partition}:iam::${Account}:role/${RoleName}"),
+            ),
+            actions=(CatalogAction("PassRole", "Write", resource_types=(("role", True),)),),
+        ),
+        CatalogService(
+            prefix="widget",
+            name="Widgets",
+            actions=(
+                CatalogAction("CreateWidget", "Write"),
+                CatalogAction("GetWidget", "Read"),
+                CatalogAction("UpdateWidget", "Write"),
+                CatalogAction("DeleteWidget", "Write"),
+                CatalogAction("ListWidgets", "List"),
+                CatalogAction("TagResource", "Tagging"),
+                CatalogAction("UntagResource", "Tagging"),
+                CatalogAction("ListTagsForResource", "Read"),
+            ),
+        ),
+        CatalogService(
+            prefix="ec2",
+            name="EC2",
+            actions=(
+                CatalogAction("DescribeSubnets", "List"),
+                CatalogAction("DescribeVpcs", "List"),
+                CatalogAction("CreateVpc", "Write"),
+            ),
+        ),
+    )
+)
+
+
+def _attr(path, **kw):
+    kw.setdefault("optional", True)
+    return AttributeSpec(path, **kw)
+
+
+RESOURCE_TYPES = (
+    ResourceTypeSpec(
+        "awscc_widget_widget",
+        "resource",
+        (
+            _attr("widget_name"),
+            _attr("tags", is_block=False),
+            _attr("role_arn"),
+            _attr("logging"),
+            _attr("logging.delivery_role"),
+            _attr("arn", optional=False, computed=True),
+        ),
+    ),
+    ResourceTypeSpec("awscc_widget_widget", "data_source", (_attr("id", required=True),)),
+    ResourceTypeSpec("awscc_widget_widgets", "data_source", (_attr("ids", computed=True),)),
+)
+
+CLOUDFORMATION = {
+    "type_name": "AWS::Widget::Widget",
+    "schema": SCHEMA,
+    "handlers": {
+        "create": [
+            "WIDGET:createwidget",  # casing differs from the catalog
+            "iam:PassRole",
+            "widget:GetWidget",
+            "widget:TagResource",
+        ],
+        "read": ["widget:GetWidget", "widget:ListTagsForResource", "widget:TagResource"],
+        "update": ["widget:TagResource", "widget:UntagResource", "widget:UpdateWidget"],
+        "delete": ["widget:DeleteWidget", "widget:Unknown"],
+        "list": ["ec2:Describe*", "s3:*", "widget:ListWidgets", "ec2:Nothing*"],
+    },
+    "tagging_permissions": [
+        "widget:ListTagsForResource",
+        "widget:TagResource",
+        "widget:UntagResource",
+    ],
+    "tag_attribute": "tags",
+}
+
+
+def _call(op, *, confidence="high"):
+    return {
+        "package": "cloudcontrol",
+        "operation": op,
+        "condition": "",
+        "sites": [f"internal/generic/resource.go:1 via {op}"],
+        "confidence": confidence,
+    }
+
+
+DOCUMENT = {
+    "schema_version": 1,
+    "provider": SOURCE,
+    "version": str(V1),
+    "resource_types": [
+        {
+            "kind": "resource",
+            "name": "awscc_widget_widget",
+            "service": "widget",
+            "framework": "framework",
+            "tagged": False,
+            "operations": {
+                "create": [
+                    _call("CreateResource"),
+                    _call("GetResource"),
+                    _call("GetResourceRequestStatus"),
+                ],
+                "read": [_call("GetResource")],
+                "update": [
+                    _call("GetResource"),
+                    _call("GetResourceRequestStatus"),
+                    _call("UpdateResource"),
+                ],
+                "delete": [_call("DeleteResource"), _call("GetResourceRequestStatus")],
+            },
+            "cloudformation": CLOUDFORMATION,
+            "handlers": {
+                "create": ["create", "read"],
+                "read": ["read"],
+                "update": ["read", "update"],
+                "delete": ["delete"],
+            },
+        },
+        {
+            "kind": "data_source",
+            "name": "awscc_widget_widget",
+            "service": "widget",
+            "framework": "framework",
+            "tagged": False,
+            "operations": {"read": [_call("GetResource")]},
+            "cloudformation": CLOUDFORMATION,
+            "handlers": {"read": ["read"]},
+        },
+        {
+            "kind": "data_source",
+            "name": "awscc_widget_widgets",
+            "service": "widget",
+            "framework": "framework",
+            "tagged": False,
+            "operations": {"read": [_call("ListResources")]},
+            "cloudformation": CLOUDFORMATION,
+            "handlers": {"read": ["list"]},
+        },
+        {
+            # Not in the provider schema: skipped (parse_sdk_calls warns about it).
+            "kind": "resource",
+            "name": "awscc_widget_gone",
+            "service": "widget",
+            "framework": "framework",
+            "operations": {"read": [_call("GetResource")]},
+            "cloudformation": CLOUDFORMATION,
+            "handlers": {"read": ["read"]},
+        },
+    ],
+}
+
+
+def _specs():
+    specs, warnings = parse_handler_permissions(DOCUMENT, RESOURCE_TYPES, CATALOG.services)
+    return specs, warnings
+
+
+def _by(specs, kind="resource", name="awscc_widget_widget"):
+    """{(operation, action): condition} plus {(operation, action): {(detail, confidence)}}."""
+    conditions, origins = {}, {}
+    for s in specs:
+        if (s.kind, s.resource_type) != (kind, name):
+            continue
+        key = (str(s.operation), s.action)
+        assert conditions.setdefault(key, s.condition) == s.condition
+        origins.setdefault(key, set()).add((s.detail.rsplit("#", 1)[1], s.confidence))
+    return conditions, origins
+
+
+def test_operations_get_the_permissions_of_the_handlers_they_invoke():
+    specs, _ = _specs()
+    conditions, origins = _by(specs)
+    assert {a for op, a in conditions if op == "read"} == {
+        "widget:GetWidget",
+        "widget:ListTagsForResource",
+        "widget:TagResource",
+    }
+    # Create invokes the create and read handlers.
+    assert {a for op, a in conditions if op == "create"} == {
+        "iam:PassRole",
+        "widget:CreateWidget",
+        "widget:GetWidget",
+        "widget:ListTagsForResource",
+        "widget:TagResource",
+    }
+    assert origins[("create", "widget:GetWidget")] == {
+        ("handlers.create", "high"),
+        ("handlers.read", "high"),
+    }
+    assert {s.source for s in specs} == {"cfn_schema"}
+    assert all(s.detail.startswith(SCHEMA + "#handlers.") for s in specs)
+    # The type missing from the schema is skipped.
+    assert not [s for s in specs if s.resource_type == "awscc_widget_gone"]
+
+
+def test_action_names_are_matched_case_insensitively():
+    conditions, _ = _by(_specs()[0])
+    assert ("create", "widget:CreateWidget") in conditions
+
+
+def test_tagging_actions_are_conditional_on_tags_in_create_and_update_only():
+    conditions, _ = _by(_specs()[0])
+    assert conditions[("update", "widget:TagResource")] == ""  # also in the read handler
+    assert conditions[("update", "widget:UntagResource")] == "tags"
+    assert conditions[("read", "widget:TagResource")] == ""
+    # ListTagsForResource is in tagging.permissions but is not a Tagging action.
+    assert conditions[("read", "widget:ListTagsForResource")] == ""
+    # Create: the read handler needs TagResource unconditionally, so the union does too.
+    assert conditions[("create", "widget:TagResource")] == ""
+
+
+def test_pass_role_is_conditional_on_and_scoped_to_role_arguments():
+    specs, _ = _specs()
+    (spec,) = [s for s in specs if s.action == "iam:PassRole"]
+    # Nested role arguments make the top-level block the condition.
+    assert spec.condition == "logging,role_arn"
+    assert spec.resource_from == "logging.delivery_role,role_arn"
+
+
+def test_wildcards_are_expanded_and_bad_entries_warned_once():
+    specs, warnings = _specs()
+    conditions, origins = _by(specs, "data_source", "awscc_widget_widgets")
+    assert set(conditions) == {
+        ("read", "ec2:DescribeSubnets"),
+        ("read", "ec2:DescribeVpcs"),
+        ("read", "widget:ListWidgets"),
+    }
+    assert origins[("read", "ec2:DescribeVpcs")] == {("handlers.list", "medium")}
+    assert origins[("read", "widget:ListWidgets")] == {("handlers.list", "high")}
+    assert warnings == (
+        "handler permission ec2:Nothing*: matches no catalog action (AWS::Widget::Widget)",
+        "handler permission s3:*: grants the whole service (AWS::Widget::Widget)",
+        "handler permission widget:Unknown: not in the action catalog (AWS::Widget::Widget)",
+    )
+
+
+def test_warnings_list_at_most_three_types():
+    rts = [dict(rt) for rt in DOCUMENT["resource_types"][:1]]
+    types = []
+    for i in range(5):
+        cf = {**CLOUDFORMATION, "type_name": f"AWS::Widget::W{i}", "handlers": {"read": ["x:Y"]}}
+        rts.append({**rts[0], "name": f"awscc_widget_w{i}", "cloudformation": cf})
+        types.append(ResourceTypeSpec(f"awscc_widget_w{i}", "resource"))
+    _, warnings = parse_handler_permissions(
+        {**DOCUMENT, "resource_types": rts[1:]}, types, CATALOG.services
+    )
+    assert warnings == (
+        "handler permission x:Y: not in the action catalog "
+        "(AWS::Widget::W0, AWS::Widget::W1, AWS::Widget::W2 and 2 more)",
+    )
+
+
+# -- adapter and ingest -----------------------------------------------------------------
+
+
+@pytest.fixture
+def adapter(monkeypatch):
+    monkeypatch.setattr(awscc, "latest_release", lambda source: Release(V1, "v1.70.0"))
+    monkeypatch.setattr(awscc, "fetch_schema", lambda source, version, cache_dir: {})
+    monkeypatch.setattr(awscc, "parse_schema", lambda schema, source: RESOURCE_TYPES)
+    seen = {}
+
+    def analyzer_output(source, release, cache_dir, sdk_calls_file, *, provider, repo):
+        seen.update(source=source, provider=provider, repo=repo)
+        return DOCUMENT
+
+    monkeypatch.setattr(awscc, "analyzer_output", analyzer_output)
+    a = awscc.AwsccAdapter()
+    monkeypatch.setattr(a, "catalog", lambda: CATALOG)
+    a.seen = seen
+    return a
+
+
+def test_adapter_is_registered():
+    assert ADAPTERS["awscc"] is awscc.AwsccAdapter
+    adapter = get_adapter("awscc")
+    assert (adapter.name, adapter.source, adapter.cloud) == ("awscc", SOURCE, "aws")
+
+
+def test_snapshot(adapter):
+    snapshot = adapter.snapshot()
+    assert adapter.seen == {
+        "source": SOURCE,
+        "provider": "awscc",
+        "repo": "https://github.com/hashicorp/terraform-provider-awscc.git",
+    }
+    assert snapshot.managed_sources == {"source_analysis", "cfn_schema"}
+    assert {c.package for c in snapshot.sdk_calls} == {"cloudcontrol"}
+    assert any("awscc_widget_gone" in w for w in snapshot.warnings)
+    assert any("s3:*" in w for w in snapshot.warnings)
+
+
+def test_ingest_and_query(empty_store, adapter):
+    result = ingest(empty_store, adapter)
+    assert result.version == V1
+    perms = {
+        p.action: p
+        for p in empty_store.get_permissions(
+            "awscc", "awscc_widget_widget", list(Operation), kind="resource"
+        )
+    }
+    # Cloud Control calls derive cloudformation:* actions; their secondary iam:PassRole
+    # (only with a provider role_arn) is dropped, leaving the handler's conditional one.
+    assert {"cloudformation:CreateResource", "cloudformation:GetResourceRequestStatus"} <= set(
+        perms
+    )
+    assert perms["iam:PassRole"].sources == ("cfn_schema",)
+    assert perms["iam:PassRole"].condition == "logging,role_arn"
+    read = {
+        p.action
+        for p in empty_store.get_permissions(
+            "awscc", "awscc_widget_widgets", Phase.PLAN, kind="data_source"
+        )
+    }
+    assert read == {
+        "cloudformation:ListResources",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeVpcs",
+        "widget:ListWidgets",
+    }
+    # Re-ingesting the same release changes nothing.
+    assert not ingest(empty_store, adapter).changed
+
+
+def test_generate_policy_for_awscc(empty_store, adapter):
+    ingest(empty_store, adapter)
+    hcl = """
+resource "awscc_widget_widget" "w" {
+  widget_name = "w"
+  role_arn    = "arn:aws:iam::123456789012:role/widget"
+}
+"""
+    result = generate_policy(empty_store, hcl=hcl, provider="awscc", account="123456789012")
+    statements = result["policies"][0]["document"]["Statement"]
+    grants = {a: s["Resource"] for s in statements for a in s["Action"]}
+    assert grants["iam:PassRole"] == "arn:aws:iam::123456789012:role/widget"
+    assert "widget:UntagResource" not in grants  # no tags configured
+    assert "cloudformation:CreateResource" in grants

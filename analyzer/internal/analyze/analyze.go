@@ -72,6 +72,18 @@ type Analyzer struct {
 	// Expressions assigned to local variables (x := expr), so guards like
 	// `aclChanged := d.HasChange("acl")` ... `if aclChanged` resolve to their argument.
 	localDefs map[*types.Var]ast.Expr
+	pkgs      []*packages.Package
+	// CloudFormation resource schemas by type name (Cloud Control providers).
+	cfnSchemas map[string]loadedSchema
+	// Walk results by operation and entry functions, shared by registrations with the
+	// same entry points (every awscc resource uses the same generic implementation).
+	walkCache map[string]cachedWalk
+}
+
+type cachedWalk struct {
+	calls       []Call
+	setsTagsOut bool
+	noSDKCalls  bool
 }
 
 // New indexes every function declaration in pkgs. root is the provider checkout, used
@@ -85,6 +97,9 @@ func New(root string, pkgs []*packages.Package) *Analyzer {
 		namedTypes: map[string][]*types.Named{},
 		implCache:  map[*types.Func][]*types.Func{},
 		localDefs:  map[*types.Var]ast.Expr{},
+		pkgs:       pkgs,
+		cfnSchemas: map[string]loadedSchema{},
+		walkCache:  map[string]cachedWalk{},
 	}
 	for _, p := range pkgs {
 		a.fset = p.Fset
@@ -181,6 +196,11 @@ type registration struct {
 	tagType string
 	factory *types.Func
 	pkg     *packages.Package
+	// Cloud Control registrations (awscc): the CloudFormation type name and the
+	// generated Terraform -> CloudFormation attribute name map.
+	cloudControl   bool
+	cfnType        string
+	attributeNames map[string]string
 }
 
 var registrationMethods = map[string][2]string{
@@ -237,6 +257,9 @@ func (a *Analyzer) registrations() ([]registration, []string) {
 			})
 		}
 	}
+	registry, registryWarnings := a.registryRegistrations()
+	regs = append(regs, registry...)
+	warnings = append(warnings, registryWarnings...)
 	sort.Slice(regs, func(i, j int) bool {
 		if regs[i].kind != regs[j].kind {
 			return regs[i].kind < regs[j].kind
@@ -737,6 +760,24 @@ func (a *Analyzer) analyzeResource(reg registration) ResourceType {
 	setsTagsOut := false
 	// Read first: whether it sets its own tags decides the interceptor's ListTags calls.
 	for _, op := range []string{"read", "create", "update", "delete"} {
+		// Without tagging interceptors, the walk depends only on the entry functions.
+		cacheKey := ""
+		if len(tagging) == 0 {
+			cacheKey = walkCacheKey(op, byOp[op])
+		}
+		if cached, ok := a.walkCache[cacheKey]; ok && cacheKey != "" {
+			if op == "read" && cached.setsTagsOut {
+				setsTagsOut = true
+			}
+			if len(cached.calls) > 0 {
+				rt.Operations[op] = append([]Call(nil), cached.calls...)
+			} else if cached.noSDKCalls {
+				rt.NoSDKCalls = append(rt.NoSDKCalls, op)
+			}
+			continue
+		}
+		unanalysed := len(rt.Unanalysed)
+		readSetsTagsOut := false
 		col := &collector{calls: map[callKey]*Call{}}
 		for _, e := range byOp[op] {
 			w := &walk{a: a, col: col, confidence: confidenceHigh, visited: map[*types.Func]map[walkCtx]bool{}}
@@ -753,7 +794,7 @@ func (a *Analyzer) analyzeResource(reg registration) ResourceType {
 				w.walkNode(e.expr, e.pkg, walkCtx{}, []string{e.label})
 			}
 			if op == "read" && w.setsTagsOut {
-				setsTagsOut = true
+				setsTagsOut, readSetsTagsOut = true, true
 			}
 		}
 		for _, t := range tagging[op] {
@@ -766,14 +807,41 @@ func (a *Analyzer) analyzeResource(reg registration) ResourceType {
 			}
 			w.visitFunc(t.fn, walkCtx{cond: t.cond}, []string{"tags interceptor"})
 		}
-		if calls := col.result(); len(calls) > 0 {
+		calls := col.result()
+		noSDKCalls := len(calls) == 0 && hasRealEntry(byOp[op])
+		if len(calls) > 0 {
 			rt.Operations[op] = calls
-		} else if hasRealEntry(byOp[op]) {
+		} else if noSDKCalls {
 			rt.NoSDKCalls = append(rt.NoSDKCalls, op)
 		}
+		if cacheKey != "" && len(rt.Unanalysed) == unanalysed {
+			a.walkCache[cacheKey] = cachedWalk{
+				calls: append([]Call(nil), calls...), setsTagsOut: readSetsTagsOut, noSDKCalls: noSDKCalls,
+			}
+		}
+	}
+	if reg.cloudControl {
+		a.cloudFormation(reg, &rt)
 	}
 	sort.Strings(rt.Unanalysed)
 	return rt
+}
+
+// walkCacheKey identifies an operation's walk by its entry functions; "" (no caching)
+// when an entry is an expression, whose walk is specific to the registration.
+func walkCacheKey(op string, entries []entry) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.fn == nil {
+			return ""
+		}
+		keys = append(keys, fmt.Sprintf("%p", e.fn))
+	}
+	sort.Strings(keys)
+	return op + "|" + strings.Join(keys, ",")
 }
 
 type taggingEntry struct {

@@ -147,3 +147,17 @@ def test_workflow_needs_no_aws_credentials():
     assert "AWS_ACCESS_KEY_ID" not in text
     workflow = yaml.safe_load(text)
     assert workflow["permissions"] == {"contents": "write"}
+
+
+@repo_only
+def test_workflow_ingests_awscc_with_valid_flags():
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    steps = workflow["jobs"]["ingest"]["steps"]
+    script = next(s["run"] for s in steps if "deppolicy-ingest run" in s.get("run", ""))
+    joined = script.replace("\\\n", " ")
+    line = next(x for x in joined.splitlines() if "deppolicy-ingest run awscc" in x)
+    command = line.split("deppolicy-ingest", 1)[1].split(";", 1)[0]
+    argv = [a for a in shlex.split(command) if not a.startswith("$")]
+    args = cli.build_parser().parse_args(argv)
+    assert args.provider == "awscc"
+    assert args.status_out and args.diff_out

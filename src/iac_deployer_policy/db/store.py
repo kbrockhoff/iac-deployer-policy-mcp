@@ -33,6 +33,12 @@ class NotFoundError(LookupError):
     """A provider, version, resource type or catalog entry does not exist."""
 
 
+# Secondary actions an operation authorizes only when the caller passes a role, which the
+# provider never does per resource: the Cloud Control API checks iam:PassRole only for a
+# RoleArn (the awscc provider's role_arn setting, outside resource configuration).
+_ROLE_ONLY_SECONDARY_ACTIONS = frozenset({("cloudcontrol", "iam:PassRole")})
+
+
 def _split(value: str | None) -> tuple[str, ...]:
     return tuple(sorted(set(value.split(_SEP)))) if value else ()
 
@@ -1071,6 +1077,8 @@ class PermissionStore:
             if resolution.method is Resolution.SAME_NAME:
                 confidence = worst_confidence(confidence, "low")
             for action in resolution.actions:
+                if (call.package, action) in _ROLE_ONLY_SECONDARY_ACTIONS:
+                    continue
                 arns, keys, access_level = self.action_details(cloud, action)
                 condition = call.condition
                 # Secondary tagging actions an operation may authorize (CreateRole ->

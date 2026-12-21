@@ -1,7 +1,8 @@
 """SDK calls per resource from the Go analyzer (analyzer/cmd/tfsdkcalls).
 
-The analyzer runs against a checkout of terraform-provider-aws at the release tag. Its
-JSON output is cached per release, so re-ingesting a release does not re-run it.
+The analyzer runs against a checkout of the provider (terraform-provider-aws, or
+terraform-provider-awscc) at the release tag. Its JSON output is cached per provider
+and release, so re-ingesting a release does not re-run it.
 """
 
 import json
@@ -19,6 +20,7 @@ from iac_deployer_policy.ingest.base import Release, ResourceTypeSpec, SdkCallSp
 
 ANALYZER_ENV_VAR = "DEPPOLICY_ANALYZER"
 PROVIDER_REPO = "https://github.com/hashicorp/terraform-provider-aws.git"
+AWSCC_PROVIDER_REPO = "https://github.com/hashicorp/terraform-provider-awscc.git"
 SCHEMA_VERSION = 1
 SOURCE = "source_analysis"
 _ANALYZER_DIR = Path(__file__).resolve().parents[4] / "analyzer"
@@ -40,16 +42,17 @@ def _run(args: list[str], cwd: Path | None = None) -> None:
         raise SourceAnalysisError(f"{' '.join(args)} failed: {exc}") from exc
 
 
-def checkout(release: Release, workdir: Path) -> Path:
-    """Shallow clone of the provider at the release tag (reused if present)."""
-    target = workdir / f"terraform-provider-aws@{release.version}"
+def checkout(release: Release, workdir: Path, repo: str = PROVIDER_REPO) -> Path:
+    """Shallow clone of the provider repository at the release tag (reused if present)."""
+    name = repo.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+    target = workdir / f"{name}@{release.version}"
     if (target / "go.mod").exists():
         return target
-    tmp = workdir / f".terraform-provider-aws@{release.version}.partial"
+    tmp = workdir / f".{name}@{release.version}.partial"
     shutil.rmtree(tmp, ignore_errors=True)
     workdir.mkdir(parents=True, exist_ok=True)
     tag = release.git_ref or f"v{release.version}"
-    _run(["git", "clone", "--quiet", "--depth", "1", "--branch", tag, PROVIDER_REPO, str(tmp)])
+    _run(["git", "clone", "--quiet", "--depth", "1", "--branch", tag, repo, str(tmp)])
     tmp.replace(target)
     return target
 
@@ -117,22 +120,26 @@ def analyzer_output(
     release: Release,
     cache_dir: Path | None = None,
     sdk_calls_file: Path | None = None,
+    *,
+    provider: str = "aws",
+    repo: str = PROVIDER_REPO,
 ) -> dict[str, Any]:
-    """The analyzer JSON for `release`: the given file, else the cached run, else a fresh
-    checkout and analyzer run (cached under <cache_dir>/sdk-calls)."""
+    """The analyzer JSON for `release` of `provider` (checked out from `repo`): the given
+    file, else the cached run, else a fresh checkout and analyzer run (cached as
+    <cache_dir>/sdk-calls/<provider>@<version>.json)."""
     if sdk_calls_file:
         return _read(sdk_calls_file)
     if cache_dir:
         cache_dir = cache_dir.resolve()
-        cached = cache_dir / "sdk-calls" / f"aws@{release.version}.json"
+        cached = cache_dir / "sdk-calls" / f"{provider}@{release.version}.json"
         if not cached.exists():
-            provider_dir = checkout(release, cache_dir / "src")
+            provider_dir = checkout(release, cache_dir / "src", repo)
             run_analyzer(source, release, provider_dir, cached, cache_dir)
         return _read(cached)
     with tempfile.TemporaryDirectory(prefix="deppolicy-analyzer-") as tmp:
         work = Path(tmp)
         out = work / "calls.json"
-        run_analyzer(source, release, checkout(release, work), out)
+        run_analyzer(source, release, checkout(release, work, repo), out)
         return _read(out)
 
 

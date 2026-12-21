@@ -10,7 +10,10 @@ utility, one per Terraform provider, populates the database and keeps it
 current as providers release new versions.
 
 The **Terraform AWS provider (`hashicorp/aws`) is the first provider ingested**,
-and the MVP is scoped to it.
+and the MVP is scoped to it. The **AWS Cloud Control provider (`hashicorp/awscc`)**
+is the second: it targets the same AWS accounts and IAM action catalog, so it shares
+the catalog and differs only in how its permissions are discovered (see
+[AWS Cloud Control provider](#aws-cloud-control-provider-hashicorpawscc)).
 
 ## Problem
 
@@ -52,8 +55,8 @@ or a pipeline that needs a correct answer on demand.
 
 ## Non-Goals (MVP)
 
-- Providers other than AWS. The design must allow adding them later, but only
-  AWS is ingested now.
+- Providers for other clouds. The design must allow adding them later, but only
+  the AWS providers (`hashicorp/aws` and `hashicorp/awscc`) are ingested now.
 - Executing Terraform, or assuming or creating IAM roles. The server advises;
   it does not deploy.
 - Runtime permissions for the workloads being deployed (for example, a Lambda
@@ -128,6 +131,62 @@ Requirements for the ingest:
 - Built on a provider-agnostic interface, so that adding `azurerm`, `google`,
   and others means implementing one adapter.
 
+### AWS Cloud Control provider (`hashicorp/awscc`)
+
+`terraform-provider-awscc` is generated from the CloudFormation resource registry.
+Every resource and data source is a thin wrapper, registered in an `init()` function
+(`registry.AddResourceFactory("awscc_s3_bucket", ...)`), around one generic
+implementation that calls the **AWS Cloud Control API** with the resource's
+CloudFormation type name (`AWS::S3::Bucket`). Cloud Control then runs the
+CloudFormation type's **resource handlers** (create, read, update, delete, list), and
+unless the provider passes a role (`role_arn`) it runs them with the caller's
+credentials. A deployer therefore needs two layers of permissions:
+
+1. The Cloud Control actions the provider calls: `cloudformation:CreateResource`,
+   `GetResource`, `UpdateResource`, `DeleteResource`, `ListResources` and
+   `GetResourceRequestStatus`.
+2. The service actions listed in each invoked handler's `permissions`, from the
+   CloudFormation resource schema. The provider repository bundles these schemas
+   (`internal/service/cloudformation/schemas/AWS_S3_Bucket.json`), pinned to the
+   release.
+
+The same pipeline covers both layers:
+
+- **Provider schema** (`terraform providers schema -json`): the resource types and
+  arguments, as for `hashicorp/aws`.
+- **Provider source analysis.** The Go analyzer recognises awscc's registry
+  registrations (resources, singular and plural data sources, list resources), reads
+  each factory's CloudFormation type name and Terraform-to-CloudFormation attribute
+  name map, and walks the generic implementation's call graph for Cloud Control SDK
+  calls. These are stored as SDK calls, and the catalog's operation map derives the
+  `cloudformation:*` actions from them. For each operation it also reports which
+  handlers those calls invoke (`CreateResource` → create, `GetResource` → read,
+  `UpdateResource` → update, `DeleteResource` → delete, `ListResources` → list), plus
+  the handler permissions and tagging metadata read from the bundled schema. For
+  example, create calls `CreateResource` and then `GetResource`, so it needs the create
+  and read handlers' permissions, and a plural data source needs the list handler's.
+- **Handler permissions** are stored as permission rows with provenance `cfn_schema`
+  (detail: the schema path and handler) and validated against the AWS action catalog.
+  Matching is case-insensitive. Wildcards such as `ec2:Describe*` are expanded to
+  matching catalog actions, with medium confidence. `service:*` grants and actions
+  missing from the catalog are skipped and reported once per action in the ingest
+  warnings.
+- **Precision rules** (the schemas list handler permissions without conditions):
+  - Tagging actions (catalog access level `Tagging`) that the schema lists under
+    `tagging.permissions` are conditional on the tag argument (from
+    `tagging.tagProperty`) in the create and update handlers.
+  - `iam:PassRole` is conditional on the resource's role arguments (`role`,
+    `*_role_arn` and similar, possibly nested) and scoped to their values.
+  - An action that one invoked handler needs unconditionally is unconditional for the
+    operation.
+  - Types without an update handler are immutable (the provider replaces them), so
+    their updates invoke no update handler.
+  - The `iam:PassRole` that the catalog lists for Cloud Control operations applies only
+    when a `RoleArn` is passed, so it is not derived from the SDK calls.
+- Cross-service rules (`rules.yaml`) are not applied to awscc: the handler permissions
+  already include the cross-service actions (KMS, PassRole, EC2 describes) that
+  CloudFormation's handlers need.
+
 ### 3. MCP Server
 
 The candidate tool set is:
@@ -145,6 +204,10 @@ The candidate tool set is:
 
 - Every resource and data source in the latest `hashicorp/aws` major version is
   present in the database, each with at least plan-phase (read) permissions.
+- Every resource, data source and list resource of the latest `hashicorp/awscc`
+  release is present in the database. Each has the Cloud Control actions its
+  operations call, plus the permissions of the CloudFormation handlers those calls
+  invoke, unless the bundled schema has no such handler (reported as unanalysed).
 - For a benchmark set of common resources (S3, IAM, VPC/EC2, Lambda, RDS, ECS,
   CloudWatch, KMS, SNS/SQS, DynamoDB), a generated policy is enough for a clean
   `plan`, `apply`, and `destroy` against a real AWS account, with no
@@ -174,9 +237,10 @@ The candidate tool set is:
 | 2 | Language and framework | Python, with FastMCP for the MCP server. The ingest utility is also Python. The provider source analyzer is a Go program that emits JSON for the Python ingest. |
 | 3 | Deployment model | Local MCP server over stdio. No hosted or remote deployment. |
 | 4 | AWS account for validation | Use the existing active AWS session (the current credentials and profile). The tooling does not create or manage credentials. |
-| 6 | Provider versions | Ingest only the current `terraform-provider-aws` release, from the provider's main branch. Older versions are not loaded. Each new release is ingested as it ships, so version diffs build up from now on. |
+| 6 | Provider versions | Ingest only the current release of each provider (`terraform-provider-aws`, `terraform-provider-awscc`), from the provider's main branch. Older versions are not loaded. Each new release is ingested as it ships, so version diffs build up from now on. |
 | 7 | What source analysis stores | The SDK calls each resource makes per operation, with call sites. IAM actions are derived from those calls through the catalog, so a catalog update re-derives actions without re-analysing the source. |
 | 8 | Cross-service permissions | Curated YAML rules in the repo (generic attribute patterns, e.g. KMS key arguments) are expanded at ingest into conditional permission rows, with a `resource_from` field naming the argument that holds the target ARN. `generate_policy` always includes `iam:CreateServiceLinkedRole` for services that use one, scoped with `iam:AWSServiceName`. When a target ARN is unknown, it falls back to an account/region ARN pattern plus conditions (`iam:PassedToService`, `kms:ViaService`) and flags it for review; `iam:PassRole` is never granted on `*`. |
+| 9 | `hashicorp/awscc` | Ingested by its own adapter into the same database, sharing the AWS catalog. The Go analyzer, extended rather than duplicated, reports the Cloud Control SDK calls and the CloudFormation handlers each operation invokes. Handler permissions come from the resource schemas bundled in the provider repository at the release tag (provenance `cfn_schema`), not from the live CloudFormation registry, so ingests stay reproducible. Policies are generated one provider per call. The provider's `role_arn` (handlers run as that role, and the deployer needs `iam:PassRole` on it) is not yet modelled. |
 
 ## Open Questions
 

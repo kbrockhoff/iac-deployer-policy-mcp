@@ -446,3 +446,18 @@ def test_cli_passes_sdk_calls_file(monkeypatch, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "SDK calls added:        8" in out
     assert "unmapped: s3.MadeUpOperation" in out
+
+
+def test_awscc_checkout_and_cache_are_per_provider(fake_tools, tmp_path):
+    release = Release(V1, "v6.0.0")
+    doc = sa.analyzer_output(
+        SOURCE, release, tmp_path, provider="awscc", repo=sa.AWSCC_PROVIDER_REPO
+    )
+    assert doc == analyzer_doc()
+    git, analyzer = fake_tools
+    assert git[7] == sa.AWSCC_PROVIDER_REPO
+    assert analyzer[analyzer.index("-dir") + 1] == str(
+        tmp_path / "src" / "terraform-provider-awscc@6.0.0"
+    )
+    assert (tmp_path / "sdk-calls" / "awscc@6.0.0.json").exists()
+    assert not (tmp_path / "sdk-calls" / "aws@6.0.0.json").exists()

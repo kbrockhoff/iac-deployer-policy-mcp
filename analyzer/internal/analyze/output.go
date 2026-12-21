@@ -1,5 +1,7 @@
 // Package analyze extracts the AWS SDK for Go v2 calls each Terraform resource and data
-// source in terraform-provider-aws makes, per CRUD operation.
+// source in terraform-provider-aws (or terraform-provider-awscc) makes, per CRUD
+// operation, and for Cloud Control API based resources (awscc) the CloudFormation
+// resource handlers those calls invoke.
 package analyze
 
 // SchemaVersion is the version of the JSON output contract consumed by the Python ingest.
@@ -30,6 +32,28 @@ type ResourceType struct {
 	// NoSDKCalls lists operations whose entry points were analysed but reach no SDK
 	// call (e.g. data sources computed locally, like aws_iam_policy_document).
 	NoSDKCalls []string `json:"no_sdk_calls,omitempty"`
+	// CloudFormation describes the CloudFormation resource type behind a Cloud Control
+	// API based resource (terraform-provider-awscc); nil for other providers.
+	CloudFormation *CloudFormation `json:"cloudformation,omitempty"`
+	// Handlers maps an operation to the CloudFormation handlers ("create", "read",
+	// "update", "delete", "list") its Cloud Control calls invoke. The caller needs the
+	// IAM actions in those handlers' permissions (Cloud Control runs the handlers with
+	// the caller's credentials unless the provider passes a role).
+	Handlers map[string][]string `json:"handlers,omitempty"`
+}
+
+// CloudFormation is the CloudFormation resource type a Cloud Control registration manages,
+// from its generated factory and the resource schema bundled with the provider.
+type CloudFormation struct {
+	TypeName string `json:"type_name"` // e.g. "AWS::S3::Bucket"
+	Schema   string `json:"schema"`    // resource schema path in the checkout
+	// Handlers maps each handler in the schema to its IAM permissions, as written
+	// (actions may contain wildcards).
+	Handlers map[string][]string `json:"handlers,omitempty"`
+	// TaggingPermissions are the schema's tagging.permissions; TagAttribute is the
+	// Terraform argument holding the tags (tagging.tagProperty), when taggable.
+	TaggingPermissions []string `json:"tagging_permissions,omitempty"`
+	TagAttribute       string   `json:"tag_attribute,omitempty"`
 }
 
 // Call is one distinct SDK call (per condition) reached from an operation's entry points.
