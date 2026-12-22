@@ -195,10 +195,18 @@ Both tools also cover what Terraform itself needs (`terraform_access`, on by def
 That means the S3 state backend (bucket, state key and workspace states, `.tflock` or
 DynamoDB lock table, KMS key), read from the configuration's `backend "s3"` block and
 from `.terraform/terraform.tfstate` after `terraform init`. It also means `sts:AssumeRole`
-for `assume_role` in `provider "aws"` and backend blocks. These go to different
-principals, so `generate_policy` emits them as separate policies (`deployer-backend`,
-`deployer-assume-role`), each with `attach_to` resolved in `principals`. With no
-`assume_role`, all of them go on the identity that runs Terraform.
+for `assume_role` in `provider "aws"` / `provider "awscc"` and backend blocks. These go
+to different principals, so `generate_policy` emits them as separate policies
+(`deployer-backend`, `deployer-assume-role`), each with `attach_to` resolved in
+`principals`. With no `assume_role`, all of them go on the identity that runs Terraform.
+
+With `role_arn` in `provider "awscc"`, the Cloud Control API runs the CloudFormation
+resource handlers as that service role. The deployer then gets `iam:PassRole` on it
+(`iam:PassedToService` cloudformation.amazonaws.com) next to the Cloud Control actions.
+The handler permissions go to a separate `deployer-service-role` policy
+(`attach_to: service_role`). The service role must trust `cloudformation.amazonaws.com`.
+If only some `awscc` provider configurations set `role_arn`, the handler permissions go
+in both policies.
 
 `generate_policy` and `check_policy_coverage` can read their inputs from disk instead of
 taking them inline, which keeps large plans out of the agent's context: `plan_path` is a
@@ -210,13 +218,22 @@ absolute paths: relative paths resolve against the server's working directory.
 ## Getting a local database
 
 The database holds the permissions for every resource, data source, ephemeral resource,
-list resource and action in the current `hashicorp/aws` provider release. From a source
-checkout, prefix the commands below with `uv run`.
+list resource and action in the current `hashicorp/aws` provider release, and for every
+resource, data source and list resource in the current `hashicorp/awscc` (AWS Cloud
+Control) release. By default (`provider: "auto"`), `generate_policy` and
+`check_policy_coverage` cover both providers in one policy: each resource type goes to
+the provider its prefix names (`aws_`, `awscc_`). You can also limit them with
+`provider: "aws"`, `"awscc"` or `"aws,awscc"`. Pin releases with
+`version: "aws=6.75.0,awscc=1.112.0"`. The other tools take a single `provider`
+(default `aws`). From a source checkout, prefix the commands below with `uv run`.
 
 ### Download the prebuilt database (quickest)
 
 A daily workflow builds the database and publishes it as an `aws-db-v<provider version>`
-GitHub release. No AWS credentials are needed:
+GitHub release. A release republished only because `hashicorp/awscc` changed keeps the
+aws version and gains a timestamp suffix. Its `manifest.json` lists every provider's
+release, and `fetch-db` downloads whenever any published provider is newer than, or
+missing from, the local database. No AWS credentials are needed:
 
 ```bash
 deppolicy-ingest fetch-db --db ./deppolicy.sqlite
@@ -261,11 +278,31 @@ deppolicy-ingest run aws --diff-out changes.md    # write the permission diff vs
 deppolicy-ingest run aws --sdk-calls calls.json   # use existing analyzer output instead of running it
 ```
 
+`run awscc` ingests the AWS Cloud Control provider into the same database, with the same
+catalog and options. Its resources are generated wrappers over the Cloud Control API, so
+the analyzer reports the Cloud Control calls each operation makes
+(`cloudformation:CreateResource`, `GetResource`, ...) and the CloudFormation resource
+handlers those calls invoke. The ingest then stores those handlers' permissions from the
+resource schemas bundled in the `terraform-provider-awscc` checkout (provenance
+`cfn_schema`). Wildcards such as `ec2:Describe*` are expanded against the catalog.
+Handler permissions that aren't IAM actions (API names such as `s3:HeadBucket`, wrong
+prefixes such as `efs:`) are mapped to the actions that authorize them by a curated list.
+`service:*` grants and other actions missing from the catalog are skipped. Policies
+for such resource types carry a warning that names them, and `get_resource_permissions`
+lists them as `skipped_permissions`. Tagging actions depend on the tag argument, and `iam:PassRole` depends on the
+resource's role arguments and is scoped to them.
+
+```bash
+deppolicy-ingest run awscc --db ./deppolicy.sqlite
+```
+
 To produce analyzer output separately:
 
 ```bash
 cd analyzer
 go run ./cmd/tfsdkcalls -dir <provider-checkout> -version 6.75.0 -git-ref v6.75.0 -out calls.json
+go run ./cmd/tfsdkcalls -dir <awscc-checkout> -provider registry.terraform.io/hashicorp/awscc \
+  -version 1.70.0 -git-ref v1.70.0 -out awscc.json
 ```
 
 See [CLAUDE.md](https://github.com/kbrockhoff/iac-deployer-policy-mcp/blob/main/CLAUDE.md)

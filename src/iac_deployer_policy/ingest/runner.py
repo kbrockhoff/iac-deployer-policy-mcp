@@ -266,6 +266,16 @@ def _apply(store: PermissionStore, adapter: ProviderAdapter, snapshot: Snapshot)
             ),
         )
 
+    # Skipped permissions, like attributes, describe the latest release only.
+    skipped: dict[tuple[str, str], list[tuple[str, str, str]]] = {}
+    for sp in snapshot.skipped_permissions:
+        skipped.setdefault((sp.kind, sp.resource_type), []).append(
+            (str(sp.operation), sp.permission, sp.reason)
+        )
+    for rt in snapshot.resource_types:
+        rt_id, _ = current_types[(rt.kind, rt.name)]
+        store.replace_skipped_permissions(rt_id, skipped.get((rt.kind, rt.name), ()))
+
     # Permissions and SDK calls: reconcile the evidence from managed sources only.
     def add_permission(spec: PermissionSpec, since: Version) -> None:
         store.add_permission(

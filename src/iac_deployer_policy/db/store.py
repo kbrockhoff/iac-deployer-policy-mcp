@@ -33,6 +33,12 @@ class NotFoundError(LookupError):
     """A provider, version, resource type or catalog entry does not exist."""
 
 
+# Secondary actions an operation authorizes only when the caller passes a role, which the
+# provider never does per resource: the Cloud Control API checks iam:PassRole only for a
+# RoleArn (the awscc provider's role_arn setting, outside resource configuration).
+_ROLE_ONLY_SECONDARY_ACTIONS = frozenset({("cloudcontrol", "iam:PassRole")})
+
+
 def _split(value: str | None) -> tuple[str, ...]:
     return tuple(sorted(set(value.split(_SEP)))) if value else ()
 
@@ -248,6 +254,55 @@ class PermissionStore:
             [(resource_type_id, *r) for r in wanted],
         )
         return True
+
+    def skipped_permissions_of(self, resource_type_id: int) -> list[tuple[str, str, str]]:
+        """(operation, permission, reason) rows stored for a resource type row, sorted."""
+        return [
+            tuple(r)
+            for r in self.conn.execute(
+                """SELECT operation, permission, reason FROM skipped_permissions
+                   WHERE resource_type_id = ? ORDER BY operation, permission""",
+                (resource_type_id,),
+            )
+        ]
+
+    def replace_skipped_permissions(
+        self, resource_type_id: int, rows: Iterable[tuple[str, str, str]]
+    ) -> bool:
+        """Make a resource type's skipped permissions exactly `rows` ((operation,
+        permission, reason)). Returns True if anything changed."""
+        wanted = sorted({(str(op), perm, reason) for op, perm, reason in rows})
+        if wanted == self.skipped_permissions_of(resource_type_id):
+            return False
+        self.conn.execute(
+            "DELETE FROM skipped_permissions WHERE resource_type_id = ?", (resource_type_id,)
+        )
+        self.conn.executemany(
+            """INSERT INTO skipped_permissions (resource_type_id, operation, permission, reason)
+               VALUES (?, ?, ?, ?)""",
+            [(resource_type_id, *r) for r in wanted],
+        )
+        return True
+
+    def skipped_permissions(
+        self,
+        provider: str,
+        resource_type: str,
+        phase: Phase | Operation | str | Iterable[Operation],
+        *,
+        version: Version | None = None,
+        kind: str = "resource",
+    ) -> list[tuple[Operation, str, str]]:
+        """(operation, permission as written, reason) for permissions the provider's
+        metadata lists for `resource_type` in a phase or operations but that ingest could
+        not turn into catalog actions (e.g. awscc handler grants of a whole service)."""
+        operations = _operations(phase)
+        params = self._resource_type_at(provider, resource_type, kind, version)
+        return [
+            (Operation(op), perm, reason)
+            for op, perm, reason in self.skipped_permissions_of(int(params["rt_id"]))
+            if Operation(op) in operations
+        ]
 
     def has_attribute(
         self, provider: str, resource_type: str, path: str, *, kind: str = "resource"
@@ -1071,6 +1126,8 @@ class PermissionStore:
             if resolution.method is Resolution.SAME_NAME:
                 confidence = worst_confidence(confidence, "low")
             for action in resolution.actions:
+                if (call.package, action) in _ROLE_ONLY_SECONDARY_ACTIONS:
+                    continue
                 arns, keys, access_level = self.action_details(cloud, action)
                 condition = call.condition
                 # Secondary tagging actions an operation may authorize (CreateRole ->

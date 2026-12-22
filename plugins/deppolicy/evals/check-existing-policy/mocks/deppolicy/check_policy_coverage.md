@@ -5,6 +5,9 @@ type: fixed
 {
  "provider": "aws",
  "version": "6.75.0",
+ "providers": {
+  "aws": "6.75.0"
+ },
  "include_conditional": "auto",
  "principals": {
   "provider": [

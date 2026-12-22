@@ -258,14 +258,16 @@ def check_policy_coverage(store: PermissionStore, policy: Any, **options: Any) -
     for r in results:
         by_status.setdefault(r["status"], []).append(r)
 
-    cloud = next(p.cloud for p in store.list_providers() if p.name == meta["provider"])
+    clouds = {p.cloud for p in store.list_providers() if p.name in meta["providers"]}
+    catalog = sorted({a for cloud in clouds for a in store.catalog_actions(cloud)})
     required_actions = {g.action for g in grants}
-    excess = _excess(statements, required_actions, store.catalog_actions(cloud))
+    excess = _excess(statements, required_actions, catalog)
     over_scoped = [r for r in results if "granted_on_broader_resources" in r]
 
     return {
         "provider": meta["provider"],
         "version": meta["version"],
+        "providers": meta["providers"],
         "include_conditional": meta["include_conditional"],
         "principals": meta["principals"],
         "summary": {

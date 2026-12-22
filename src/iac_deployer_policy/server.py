@@ -57,7 +57,30 @@ def create_server(store: PermissionStore) -> FastMCP:
             "'action.' for an action (e.g. 'action.aws_lambda_invoke')."
         ),
     ]
-    ProviderArg = Annotated[str, Field(description="Provider short name from list_providers.")]
+    ProviderArg = Annotated[
+        str,
+        Field(
+            description="Provider short name from list_providers: 'aws' (hashicorp/aws) or "
+            "'awscc' (hashicorp/awscc, AWS Cloud Control)."
+        ),
+    ]
+    PolicyProviderArg = Annotated[
+        str,
+        Field(
+            description="Providers whose resources to cover: 'auto' (every provider in "
+            "list_providers; each resource type goes to the provider its prefix names, "
+            "aws_ or awscc_), one name, or a comma-separated list such as 'aws,awscc'. "
+            "Modules using both hashicorp/aws and hashicorp/awscc get one policy."
+        ),
+    ]
+    PolicyVersionArg = Annotated[
+        str | None,
+        Field(
+            description="Provider release, e.g. '6.75.0' when one provider is covered, or "
+            "per provider: 'aws=6.75.0,awscc=1.112.0'. Defaults to each provider's latest "
+            "ingested release."
+        ),
+    ]
     VersionArg = Annotated[
         str | None,
         Field(description="Provider release, e.g. '6.75.0'. Defaults to the latest ingested."),
@@ -75,9 +98,11 @@ def create_server(store: PermissionStore) -> FastMCP:
         Field(
             description="Also cover what Terraform itself needs, found in the "
             "configuration: the S3 state backend (bucket, state key, .tflock or DynamoDB "
-            'lock table, KMS key) and sts:AssumeRole for assume_role in provider "aws" '
-            "and backend blocks. The backend is read from hcl/hcl_dir and from hcl_dir's "
-            ".terraform/terraform.tfstate after terraform init."
+            'lock table, KMS key), sts:AssumeRole for assume_role in provider "aws" / '
+            '"awscc" and backend blocks, and for provider "awscc" role_arn (the '
+            "CloudFormation service role) iam:PassRole on it, moving the resource handler "
+            "permissions to that role. The backend is read from hcl/hcl_dir and from "
+            "hcl_dir's .terraform/terraform.tfstate after terraform init."
         ),
     ]
     HclDirArg = Annotated[
@@ -114,7 +139,10 @@ def create_server(store: PermissionStore) -> FastMCP:
         scoping Resource, supported condition keys, confidence, the AWS SDK calls in the
         provider that need the action, and scoping hints: resource_from (arguments whose
         values are the target ARN, e.g. kms_key_id or role) and policy_conditions (values
-        to require, e.g. iam:PassedToService or iam:AWSServiceName).
+        to require, e.g. iam:PassedToService or iam:AWSServiceName). For awscc types,
+        skipped_permissions (when present) lists CloudFormation handler permissions that
+        are not in actions: whole-service grants (s3:*) and actions missing from the
+        catalog. The deployer may need them anyway.
         """
         try:
             return tools.get_resource_permissions(
@@ -244,8 +272,8 @@ def create_server(store: PermissionStore) -> FastMCP:
             Field(description="Collapse actions to service:* (less least-privilege)."),
         ] = False,
         terraform_access: TerraformAccessArg = True,
-        provider: ProviderArg = "aws",
-        version: VersionArg = None,
+        provider: PolicyProviderArg = "auto",
+        version: PolicyVersionArg = None,
     ) -> dict[str, Any]:
         """Generate least-privilege IAM policy documents for a Terraform deployer role.
 
@@ -256,11 +284,12 @@ def create_server(store: PermissionStore) -> FastMCP:
         managed policy limit are split. Entries in `review` were scoped approximately
         (e.g. a role or KMS key not known until apply) and should be checked.
 
-        Policies are named deployer (resource permissions), deployer-backend (S3 state
-        backend) and deployer-assume-role (sts:AssumeRole). Each has `attach_to`:
-        provider, backend or caller, resolved in `principals` to role ARNs or 'caller'
-        (the identity running Terraform). Without assumed roles, attach them all to the
-        caller.
+        Policies are named deployer (resource permissions), deployer-service-role (awscc
+        with a provider role_arn: the CloudFormation handler permissions),
+        deployer-backend (S3 state backend) and deployer-assume-role (sts:AssumeRole).
+        Each has `attach_to`: provider, service_role, backend or caller, resolved in
+        `principals` to role ARNs or 'caller' (the identity running Terraform). Without
+        assumed roles, attach provider, backend and caller policies to the caller.
         """
         try:
             return policy.generate_policy(
@@ -320,8 +349,8 @@ def create_server(store: PermissionStore) -> FastMCP:
             str | None, Field(description="Resource name prefix the role is meant for.")
         ] = None,
         terraform_access: TerraformAccessArg = True,
-        provider: ProviderArg = "aws",
-        version: VersionArg = None,
+        provider: PolicyProviderArg = "auto",
+        version: PolicyVersionArg = None,
     ) -> dict[str, Any]:
         """Check whether an existing IAM policy lets a Terraform deployer manage the given
         resources, and what it grants beyond that.

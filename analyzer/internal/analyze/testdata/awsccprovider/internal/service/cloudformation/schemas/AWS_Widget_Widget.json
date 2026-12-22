@@ -1,0 +1,15 @@
+{
+  "typeName": "AWS::Widget::Widget",
+  "tagging": {
+    "taggable": true,
+    "tagProperty": "/properties/Tags",
+    "permissions": ["widget:TagResource", "widget:UntagResource", "widget:ListTagsForResource"]
+  },
+  "handlers": {
+    "create": {"permissions": ["widget:CreateWidget", "widget:TagResource", "widget:GetWidget", "iam:PassRole"]},
+    "read": {"permissions": ["widget:GetWidget", "widget:ListTagsForResource", "widget:GetWidget"]},
+    "update": {"permissions": ["widget:UpdateWidget", "widget:TagResource", "widget:UntagResource"]},
+    "delete": {"permissions": ["widget:DeleteWidget"]},
+    "list": {"permissions": ["widget:ListWidgets", "ec2:Describe*"]}
+  }
+}

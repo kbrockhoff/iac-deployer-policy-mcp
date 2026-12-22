@@ -4,14 +4,16 @@ from collections.abc import Callable
 from pathlib import Path
 
 from iac_deployer_policy.ingest.aws import AwsAdapter
+from iac_deployer_policy.ingest.awscc import AwsccAdapter
 from iac_deployer_policy.ingest.base import ProviderAdapter
 
 AdapterFactory = Callable[..., ProviderAdapter]
 """Called with keyword options: cache_dir (Path | None) and adapter-specific options
-(for aws: sdk_calls_file)."""
+(for aws and awscc: sdk_calls_file)."""
 
 ADAPTERS: dict[str, AdapterFactory] = {
     "aws": AwsAdapter,
+    "awscc": AwsccAdapter,
 }
 
 

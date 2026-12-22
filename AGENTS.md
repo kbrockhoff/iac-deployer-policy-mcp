@@ -41,12 +41,14 @@ uv run deppolicy-ingest run aws --sdk-calls calls.json  # ...using existing anal
 uv run deppolicy-ingest run aws --diff-out changes.md  # ...and write the permission diff
 uv run deppolicy-ingest diff 6.74.0 [6.75.0] [--format json]  # diff two ingested releases
 uv run deppolicy-ingest run aws --catalog-only  # AWS action catalog only
+uv run deppolicy-ingest run awscc  # Ingest the current AWS Cloud Control provider release (same DB)
 uv run deppolicy-ingest fetch-analyzer  # prebuilt tfsdkcalls for PyPI installs (still needs Go to run)
 ```
 
 Empirical capture runs a fixture from `fixtures/terraform/` against the active AWS
 session (creates and destroys real resources; refuses without `--apply`) and compares
-the SDK calls in the provider's debug log with the database:
+the SDK calls in the provider's debug log with the database. It supports hashicorp/aws
+only, and refuses fixtures without `aws_*` resources before creating anything:
 
 ```bash
 uv run deppolicy-ingest capture fixtures/terraform/iam_role --apply [--write]
@@ -56,7 +58,10 @@ uv run deppolicy-ingest capture-log tf-debug.log --operation create [--write]
 The integration benchmark proves generated policies: for each fixture it plans with the
 active session, generates the policy from that plan, creates a temporary IAM role under
 `/deppolicy-bench/` with only that policy, and runs plan/apply/refresh/destroy as the
-role, failing on any access denial (billable resources; refuses without `--apply`):
+role, failing on any access denial (billable resources; refuses without `--apply`).
+The `awscc_*` fixtures cover hashicorp/awscc (CloudFormation handlers run with the role's
+credentials; their denials arrive as FAILED `GetResourceRequestStatus` progress events),
+and `awscc_mixed` covers both providers in one policy:
 
 ```bash
 AWS_PROFILE=<profile> AWS_REGION=us-east-1 \
@@ -64,18 +69,25 @@ AWS_PROFILE=<profile> AWS_REGION=us-east-1 \
 ```
 
 The Go analyzer (`analyzer/`, its own module) extracts SDK calls per resource from a
-terraform-provider-aws checkout:
+terraform-provider-aws or terraform-provider-awscc checkout (for awscc also the
+CloudFormation handlers each operation invokes):
 
 ```bash
 cd analyzer && go vet ./... && go test ./...      # fixture-based tests
 go run ./cmd/tfsdkcalls -dir <provider-checkout> -version 6.75.0 -git-ref v6.75.0 -out calls.json
+go run ./cmd/tfsdkcalls -dir <awscc-checkout> -provider registry.terraform.io/hashicorp/awscc -out awscc.json
 TFSDKCALLS_PROVIDER_DIR=<provider-checkout> go test -run TestRealProvider ./internal/analyze
 ```
 
-`.github/workflows/ingest-aws.yml` runs `deppolicy-ingest run aws --if-new` daily (no
-AWS credentials needed): it restores the database from the latest `aws-db-*` GitHub
-release and, when a new hashicorp/aws release was ingested, publishes
-`aws-db-v<version>` with the gzipped database and the permission diff as release notes.
+`.github/workflows/ingest-aws.yml` runs `deppolicy-ingest run aws --if-new` and
+`run awscc --if-new` daily (no AWS credentials needed): it restores the database from the
+latest `aws-db-*` GitHub release and, when a new hashicorp/aws or hashicorp/awscc release
+was ingested, publishes `aws-db-v<aws version>` (timestamp-suffixed if it exists) with
+the gzipped database, `manifest.json` (every provider's latest release, from
+`python -m iac_deployer_policy.fetch manifest DB`) and the permission diffs as release
+notes. A failed awscc ingest only warns. `fetch.py` updates the local database when any
+provider in the manifest is newer or missing locally (releases without a manifest:
+the tag's aws version only), and never replaces a newer local hashicorp/aws.
 
 Releases: `.github/workflows/release.yml` runs release-please (token
 `RELEASE_PLEASE_TOKEN`) from conventional commits on main. Merging its release PR tags
@@ -109,6 +121,22 @@ The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
   solely from rules. Check rules against a real schema with
   `DEPPOLICY_SCHEMA_JSON=<terraform providers schema -json output> uv run pytest tests/test_rules.py`. New providers:
   add an adapter and register it in `ingest/registry.py`.
+  `ingest/awscc/` (hashicorp/awscc) shares the AWS catalog. Its SDK calls are the Cloud
+  Control API calls of the generic implementation. Its stored permissions (provenance
+  `cfn_schema`, managed sources `source_analysis` + `cfn_schema`) are the CloudFormation
+  handler permissions the analyzer reports per operation (`handlers.py`). Matching is
+  case-insensitive. Wildcards are expanded against the catalog; `service:*` and
+  uncatalogued actions are skipped with one warning per action, except those curated in
+  `ingest/awscc/handler_overrides.yaml` (renames to the authorizing IAM actions, medium
+  confidence, detail "listed as ..."; or silently ignored, e.g. retired services). Check
+  rename targets with `DEPPOLICY_DB_CHECK=<db> uv run pytest tests/test_awscc.py`.
+  The skipped ones are stored per resource type and operation (`skipped_permissions`,
+  latest release only, like attributes): `generate_policy` / `check_policy_coverage`
+  warn about them for the phases generated, and `get_resource_permissions` lists them. Tagging actions in
+  create/update are conditional on the tag argument, and `iam:PassRole` is conditional
+  on and scoped to role arguments. The store never derives Cloud Control's secondary
+  `iam:PassRole` (only needed with the provider's `role_arn`). No `rules.yaml` rules
+  apply to awscc.
 - `analyzer/` — Go module `tfsdkcalls`: type-checks the provider (`go/packages`), finds
   resource registrations and CRUD entry points, walks the call graph (including
   exports.go function aliases and tag interceptors) and emits SDK calls with triggering
@@ -116,18 +144,33 @@ The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
   (verified against captures): guards via boolean locals and `getTagsIn(ctx)` arguments
   make calls conditional; calls in range loops or error-check branches are medium
   confidence; interceptor `ListTags` is dropped when the read path calls `setTagsOut`.
+  `cloudcontrol.go` handles awscc: `registry.Add{Resource,DataSource,ListResource}Factory`
+  registrations in `init()`. It reads `WithCloudFormationTypeName` and the top-level
+  attribute name map, and maps the Cloud Control operations reached to handlers
+  (`handlers`), which it reads from `internal/service/cloudformation/schemas/<Type>.json`
+  (`cloudformation`). Walks are cached by entry functions (all awscc types share the
+  generic code). Fixture: `testdata/awsccprovider`.
 - `tools.py` / `policy.py` — MCP tool logic, independent of FastMCP. `policy.py`
   (`generate_policy`) takes resource types, `terraform show -json` plans (argument
   presence from the plan's configuration, target ARNs from planned values) or HCL, and
   emits deterministic, size-split IAM documents with ARN scoping, conditions and a
-  `review` list for approximate scoping. `coverage.py` (`check_policy_coverage`) reuses
+  `review` list for approximate scoping. `provider` is `auto` by default (every ingested
+  provider; `_route` assigns each resource type by its longest `<provider>_` prefix), one
+  name or a comma-separated list. `version` is a release, or per provider
+  (`aws=6.75.0,awscc=1.112.0`). Results report `provider` (comma-joined, the providers
+  actually used), `version` (only when one is used) and `providers`. `coverage.py` (`check_policy_coverage`) reuses
   the same requirements (`policy._build`) to evaluate an existing policy: missing,
   partial, denied, conditional, over-scoped grants and excess actions (wildcards
   expanded against the catalog). `terraform_access.py` adds what Terraform itself
   needs (`terraform_access` option): the S3 state backend (from the root module's
   `backend "s3"` block, overlaid by `.terraform/terraform.tfstate`) and `sts:AssumeRole`
   for provider/backend `assume_role`, as separate policy sections (`deployer-backend`,
-  `deployer-assume-role`) with an `attach_to` principal hint.
+  `deployer-assume-role`) with an `attach_to` principal hint. It handles
+  `provider "aws"` and `provider "awscc"` (`AccessConfig(provider=...)`). For awscc,
+  `role_arn` (the CloudFormation service role) adds `iam:PassRole` with
+  `iam:PassedToService` to the resources section. `policy._build` then routes
+  `cfn_schema`-only permissions to the `service-role` section (`attach_to:
+  service_role`), or to both sections when only some configurations set `role_arn`.
 - `server.py` — `deppolicy-mcp`, a FastMCP stdio server over a read-only store.
   `--fetch-if-missing` downloads the published database on first start;
   `--refresh-days N` re-checks for a newer release at startup (non-fatal when offline).

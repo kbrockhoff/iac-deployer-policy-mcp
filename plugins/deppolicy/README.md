@@ -57,10 +57,12 @@ claude plugin validate plugins/deppolicy --strict   # also run by CI
 ## Evals
 
 `evals/` holds a `claude plugin eval` suite for the skill: generating and verifying
-policies for a module (`generate-from-module`), checking an existing policy
+policies for a module (`generate-from-module`), for a module mixing hashicorp/aws and
+hashicorp/awscc with a CloudFormation service role (`generate-mixed-module`), checking an
+existing policy
 (`check-existing-policy`), stopping with setup steps when the server is missing
 (`server-missing`), and not triggering for a Lambda execution role or CloudFormation
-(`no-trigger-*`). The MCP tools are mocked with real tool results for `evals/_module`,
+(`no-trigger-*`). The MCP tools are mocked with real tool results for `evals/_module` and `evals/_module_mixed`,
 so no database or published package is needed. Runs make model calls on your account
 (about $0.90 for one run of each case; the default 3 runs with a no-plugin baseline
 cost about $5):
@@ -71,8 +73,9 @@ claude plugin eval . --scaffold --allow-tools Write --no-publish
 claude plugin eval . --runs 1 --ablation none --scaffold --allow-tools Write --no-publish  # quick
 ```
 
-After changing `evals/_module` or the tools' output, regenerate the mocks and scaffolds
-against a real database (`tests/test_plugin.py` fails when they are stale):
+After changing `evals/_module*` or the tools' output, regenerate the mocks and scaffolds
+against a real database holding hashicorp/aws 6.75.0 and hashicorp/awscc 1.112.0
+(`tests/test_plugin.py` fails when they are stale):
 
 ```bash
 DEPPOLICY_DB=/path/to/deppolicy.sqlite uv run python plugins/deppolicy/evals/_tools/regenerate.py

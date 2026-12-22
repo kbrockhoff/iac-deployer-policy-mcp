@@ -158,17 +158,19 @@ def _prior_state_values(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
 _INSTANCE_KEY = re.compile(r"\[[^\]]*\]")
 
 
-def _from_plan(
-    usages: dict, plan: dict[str, Any], provider_suffix: str, type_prefix: str
-) -> list[str]:
+def _from_plan(usages: dict, plan: dict[str, Any], sources: dict[str, str]) -> list[str]:
+    """Add the plan's resources of the given providers (name -> 'namespace/type' source,
+    e.g. {'aws': 'hashicorp/aws'}); returns warnings for the others."""
     warnings = []
+    suffixes = tuple(sources.values())
+    prefixes = tuple(f"{name}_" for name in sources)
     changes = plan.get("resource_changes")
     if not isinstance(changes, list):
         raise PolicyInputError("plan_json has no resource_changes (use `terraform show -json`)")
     configured = _config_expressions(plan)
     seen: set[str] = set()
     for rc in changes:
-        if not str(rc.get("provider_name", "")).endswith(provider_suffix):
+        if not str(rc.get("provider_name", "")).endswith(suffixes):
             warnings.append(f"{rc.get('address')}: provider {rc.get('provider_name')} skipped")
             continue
         kind = "data_source" if rc.get("mode") == "data" else "resource"
@@ -204,7 +206,7 @@ def _from_plan(
     for res in _config_resources(plan):
         if res.get("mode") != "data" or res["address"] in seen:
             continue
-        if not str(res.get("type", "")).startswith(type_prefix):
+        if not str(res.get("type", "")).startswith(prefixes):
             continue
         usage = _usage(usages, "data_source", res["type"])
         usage.addresses.add(res["address"])
@@ -526,6 +528,93 @@ def _documents(statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return documents
 
 
+AUTO_PROVIDER = "auto"
+
+
+def _skipped_warning(
+    store: PermissionStore,
+    provider: str,
+    name: str,
+    kind: str,
+    version: Version,
+    label: str,
+    usage: Any,
+    groups: list[list[Phase]],
+) -> list[str]:
+    """A warning naming the permissions the provider's metadata lists for this resource
+    type in the generated phases but that are not in the policy (awscc handler grants of
+    a whole service, uncatalogued actions)."""
+    operations = {op for group in groups for ph in group for op in _phase_ops(ph, usage)}
+    if not operations:
+        return []
+    skipped = store.skipped_permissions(
+        provider, name, sorted(operations), version=version, kind=kind
+    )
+    if not skipped:
+        return []
+    by_reason: dict[str, set[str]] = {}
+    for _, permission, reason in skipped:
+        by_reason.setdefault(reason, set()).add(permission)
+    listed = "; ".join(f"{', '.join(sorted(p))} ({r})" for r, p in sorted(by_reason.items()))
+    return [
+        f"{label}: its CloudFormation handlers also list {listed}; not included, so the "
+        "policy may be insufficient. Grant what the handlers need separately"
+    ]
+
+
+def _select_providers(providers: dict[str, Any], provider: str) -> list[str]:
+    """Providers a policy draws on: one name, a comma-separated list, or 'auto' (every
+    ingested provider)."""
+    if provider.strip() == AUTO_PROVIDER:
+        names = [name for name, p in providers.items() if p.versions]
+        if not names:
+            raise PolicyInputError("no provider has been ingested")
+        return sorted(names)
+    names = sorted({n.strip() for n in provider.split(",") if n.strip()})
+    if not names:
+        raise PolicyInputError("provider is empty")
+    for name in names:
+        if name not in providers or not providers[name].versions:
+            raise PolicyInputError(f"unknown or empty provider {name!r}")
+    return names
+
+
+def _resolve_versions(
+    providers: dict[str, Any], selected: list[str], version: str | None, used: list[str]
+) -> dict[str, Version]:
+    """Release per selected provider: the latest, overridden by `version`: '6.75.0' for
+    the one provider whose resources are covered (`used`), or per provider,
+    'aws=6.75.0,awscc=1.112.0'."""
+    resolved = {name: providers[name].versions[-1] for name in selected}
+    if not version:
+        return resolved
+    try:
+        if "=" not in version:
+            if len(used) != 1:
+                raise PolicyInputError(
+                    f"version {version!r} is ambiguous for providers {', '.join(used)}; "
+                    "pass e.g. 'aws=6.75.0,awscc=1.112.0'"
+                )
+            resolved[used[0]] = Version.parse(version)
+            return resolved
+        for item in version.split(","):
+            name, _, value = item.partition("=")
+            name = name.strip()
+            if name not in resolved:
+                raise PolicyInputError(f"version for {name!r}, which is not a selected provider")
+            resolved[name] = Version.parse(value.strip())
+    except ValueError as exc:
+        raise PolicyInputError(str(exc)) from None
+    return resolved
+
+
+def _route(resource_type: str, selected: list[str]) -> str | None:
+    """The selected provider a resource type belongs to, by its '<provider>_' prefix (the
+    longest match, so 'awscc_' resources are not taken for 'aws_')."""
+    matches = [name for name in selected if resource_type.startswith(f"{name}_")]
+    return max(matches, key=len) if matches else None
+
+
 def _build(
     store: PermissionStore,
     *,
@@ -534,7 +623,7 @@ def _build(
     plan_path: str | None = None,
     hcl: str | None = None,
     hcl_dir: str | None = None,
-    provider: str = "aws",
+    provider: str = AUTO_PROVIDER,
     version: str | None = None,
     phases: Iterable[str] = ("plan", "apply", "destroy"),
     separate_phases: bool = False,
@@ -554,12 +643,9 @@ def _build(
     from iac_deployer_policy import terraform_access as tfa
 
     providers = {p.name: p for p in store.list_providers()}
-    if provider not in providers or not providers[provider].versions:
-        raise PolicyInputError(f"unknown or empty provider {provider!r}")
-    try:
-        resolved = Version.parse(version) if version else providers[provider].versions[-1]
-    except ValueError as exc:
-        raise PolicyInputError(str(exc)) from None
+    selected = _select_providers(providers, provider)
+    if version and "=" in version:  # validate per-provider versions before parsing inputs
+        _resolve_versions(providers, selected, version, selected)
     try:
         phase_list = sorted({Phase(p) for p in phases}, key=list(Phase).index)
     except ValueError as exc:
@@ -580,7 +666,7 @@ def _build(
 
     usages: dict[tuple[str, str], ResourceUsage] = {}
     warnings: list[str] = []
-    access = tfa.AccessConfig()
+    access = tfa.AccessConfig(provider=",".join(selected))
     _from_types(usages, resource_types)
     if plan_json is not None:
         if isinstance(plan_json, str):
@@ -588,9 +674,9 @@ def _build(
                 plan_json = json.loads(plan_json)
             except ValueError as exc:
                 raise PolicyInputError(f"plan_json is not JSON: {exc}") from None
-        source = providers[provider].source.split("/", 1)[1]
-        warnings += _from_plan(usages, plan_json, source, f"{provider}_")
-        access.add_plan(plan_json, source)
+        sources = {name: providers[name].source.split("/", 1)[1] for name in selected}
+        warnings += _from_plan(usages, plan_json, sources)
+        access.add_plan(plan_json, sources)
         if not hcl and not hcl_dir:
             warnings.append(
                 "terraform show -json omits ephemeral resources (and does not cover actions or "
@@ -607,22 +693,43 @@ def _build(
         raise PolicyInputError("give resource_types, plan_json, plan_path, hcl or hcl_dir")
 
     scope = Scope(partition, account, region, name_prefix)
-    owned = _aws_owned(provider)
+    owners = {name: _aws_owned(name) for name in selected}
+    routed = {key: _route(key[1], selected) for key in usages}
+    used = sorted({name for name in routed.values() if name}) or list(selected)
+    versions = _resolve_versions(providers, selected, version, used)
     groups = [[ph] for ph in phase_list] if separate_phases else [phase_list]
     review: dict[str, tuple[set[str], set[str]]] = {}
     unknown_types: list[str] = []
     analysed: list[dict[str, Any]] = []
     plans = {(tfa.RESOURCES, tuple(g)): _Plan() for g in groups}
+    access.in_use = [name for name in used if name in tfa.PROVIDERS]
+    modelled = terraform_access and bool(access.in_use)
+    # awscc with a CloudFormation service role (provider role_arn): the Cloud Control API
+    # runs the handlers as that role, so their permissions move to it.
+    service_roles, every_config = tfa.service_roles(access) if modelled else ([], False)
+    handler_sections = (
+        ([tfa.SERVICE_ROLE] if every_config else [tfa.RESOURCES, tfa.SERVICE_ROLE])
+        if service_roles
+        else [tfa.RESOURCES]
+    )
 
     for (kind, name), usage in sorted(usages.items()):
         label = type_label(kind, name)
+        owner = routed[(kind, name)]
+        if owner is None:
+            unknown_types.append(label)
+            continue
         try:
             perms = store.get_permissions(
-                provider, name, list(Operation), version=resolved, kind=kind
+                owner, name, list(Operation), version=versions[owner], kind=kind
             )
         except NotFoundError:
             unknown_types.append(label)
             continue
+        owned = owners[owner]
+        warnings += _skipped_warning(
+            store, owner, name, kind, versions[owner], label, usage, groups
+        )
         included = 0
         for p in _narrow_tagging(perms):
             if not _include(p, usage, include_conditional):
@@ -635,17 +742,21 @@ def _build(
                 actions, types = review.setdefault(note, (set(), set()))
                 actions.add(p.action)
                 types.add(label)
+            sections = (
+                handler_sections if set(p.sources) <= {tfa.HANDLER_SOURCE} else [tfa.RESOURCES]
+            )
             for group in groups:
                 phases = [ph for ph in group if p.operation in _phase_ops(ph, usage)]
                 if phases:
-                    plans[(tfa.RESOURCES, tuple(group))].add(
-                        p.action,
-                        resources,
-                        _conditions(p, scope, via_service=via_service),
-                        resource_type=label,
-                        phases=[str(ph) for ph in phases],
-                        required=p.required,
-                    )
+                    for section in sections:
+                        plans.setdefault((section, tuple(group)), _Plan()).add(
+                            p.action,
+                            resources,
+                            _conditions(p, scope, via_service=via_service),
+                            resource_type=label,
+                            phases=[str(ph) for ph in phases],
+                            required=p.required,
+                        )
                     included += 1
         analysed.append(
             {
@@ -657,12 +768,13 @@ def _build(
         )
 
     if unknown_types and len(unknown_types) == len(usages):
+        releases = ", ".join(f"{name} {versions[name]}" for name in selected)
         raise PolicyInputError(
-            f"none of the resource types are in {provider} {resolved}: {sorted(unknown_types)}"
+            f"none of the resource types are in {releases}: {sorted(unknown_types)}"
         )
 
     principals = {"provider": [tfa.CALLER], "backend": [tfa.CALLER], "caller": [tfa.CALLER]}
-    if terraform_access and provider == "aws":
+    if modelled:
         reqs, principals, access_warnings = tfa.requirements(access, scope)
         warnings += access_warnings
         for req in reqs:
@@ -676,15 +788,16 @@ def _build(
                     plans.setdefault((req.section, tuple(group)), _Plan()).add(
                         req.action,
                         req.resources,
-                        {},
+                        req.conditions,
                         resource_type=req.label,
                         phases=phases,
                         required=True,
                     )
 
     meta = {
-        "provider": provider,
-        "version": str(resolved),
+        "provider": ",".join(used),
+        "version": str(versions[used[0]]) if len(used) == 1 else None,
+        "providers": {name: str(versions[name]) for name in used},
         "include_conditional": include_conditional,
         "principals": principals,
         "review": [
@@ -706,9 +819,11 @@ def generate_policy(store: PermissionStore, **options: Any) -> dict[str, Any]:
     name_prefix, action_wildcards, terraform_access.
 
     Each policy says which principal it is for (`attach_to`, resolved in `principals`):
-    `provider` (resource permissions: the role the AWS provider runs as), `backend` (state
-    backend: the backend's role) or `caller` (sts:AssumeRole: the identity running
-    Terraform). Without assumed roles all three are the caller.
+    `provider` (resource permissions: the role the provider runs as), `service_role`
+    (awscc with a provider role_arn: the CloudFormation handler permissions, for the
+    service role Cloud Control runs them as), `backend` (state backend: the backend's
+    role) or `caller` (sts:AssumeRole: the identity running Terraform). Without assumed
+    roles provider, backend and caller are all the caller.
     """
     from iac_deployer_policy import terraform_access as tfa
 
@@ -768,6 +883,7 @@ def generate_policy(store: PermissionStore, **options: Any) -> dict[str, Any]:
     return {
         "provider": meta["provider"],
         "version": meta["version"],
+        "providers": meta["providers"],
         "include_conditional": meta["include_conditional"],
         "policies": policies,
         "principals": meta["principals"],

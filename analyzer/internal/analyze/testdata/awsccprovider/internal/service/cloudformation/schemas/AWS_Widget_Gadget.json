@@ -1,0 +1,9 @@
+{
+  "typeName": "AWS::Widget::Gadget",
+  "tagging": {"taggable": true, "tagProperty": "/properties/GadgetTags", "permissions": ["widget:TagGadget"]},
+  "handlers": {
+    "create": {"permissions": ["widget:CreateGadget", "widget:TagGadget"]},
+    "read": {"permissions": ["widget:GetGadget"]},
+    "delete": {"permissions": ["widget:DeleteGadget"]}
+  }
+}

@@ -57,6 +57,52 @@ def test_log_denials():
     ]
 
 
+def test_cloud_control_handler_denials():
+    """awscc: the handler's denial is a FAILED ProgressEvent in a 200 response."""
+
+    def status(event):
+        body = {"ProgressEvent": {"OperationStatus": "FAILED", "Operation": "CREATE", **event}}
+        return response(
+            200,
+            json.dumps(body),
+            method="CloudControl/GetResourceRequestStatus",
+            rtype="awscc_logs_log_group",
+        )
+
+    log = "\n".join(
+        [
+            status(
+                {
+                    "ErrorCode": "AccessDenied",
+                    "StatusMessage": "User: arn:aws:sts::1:assumed-role/r/s is not authorized "
+                    "to perform: logs:CreateLogGroup on resource: x",
+                }
+            ),
+            status({"ErrorCode": "AlreadyExists", "StatusMessage": "exists"}),
+            response(
+                200,
+                '{"ProgressEvent":{"OperationStatus":"SUCCESS"}}',
+                method="CloudControl/GetResourceRequestStatus",
+            ),
+        ]
+    )
+    [denial] = bench.parse_log_denials(log, "apply")
+    assert (denial.resource_type, denial.sdk_call, denial.action, denial.status) == (
+        "awscc_logs_log_group",
+        "cloudcontrol.GetResourceRequestStatus",
+        "logs:CreateLogGroup",
+        200,
+    )
+    output = (
+        "Error: AWS SDK Go Service Operation Incomplete\n  Waiting for Cloud Control API "
+        "service CreateResource operation completion returned: waiter state transitioned to "
+        "FAILED. StatusMessage: User: arn:aws:sts::1:assumed-role/r/s is not authorized to "
+        "perform: logs:CreateLogGroup on resource: x. ErrorCode: AccessDenied\n"
+    )
+    [from_output] = bench.parse_output_denials(output, "apply")
+    assert from_output.action == "logs:CreateLogGroup"
+
+
 def test_output_denials():
     output = (
         "Error: creating IAM Role (x): operation error IAM: CreateRole, https response error "
@@ -267,5 +313,9 @@ def test_benchmark_fixtures_present():
         "kms",
         "sns_sqs",
         "dynamodb",
+        "awscc_s3_bucket",
+        "awscc_iam_role",
+        "awscc_logs_log_group",
+        "awscc_mixed",
     }
     assert expected <= {d.name for d in root.iterdir() if d.is_dir()}
