@@ -21,6 +21,7 @@ import hcl2
 from iac_deployer_policy import arnmatch
 from iac_deployer_policy.db import (
     LIFECYCLE_OPERATIONS,
+    MISSING_HANDLER,
     Operation,
     Permission,
     Phase,
@@ -553,13 +554,28 @@ def _skipped_warning(
     if not skipped:
         return []
     by_reason: dict[str, set[str]] = {}
+    missing: set[str] = set()
     for _, permission, reason in skipped:
-        by_reason.setdefault(reason, set()).add(permission)
-    listed = "; ".join(f"{', '.join(sorted(p))} ({r})" for r, p in sorted(by_reason.items()))
-    return [
-        f"{label}: its CloudFormation handlers also list {listed}; not included, so the "
-        "policy may be insufficient. Grant what the handlers need separately"
-    ]
+        if reason == MISSING_HANDLER:
+            missing.add(permission.removesuffix(" handler"))
+        else:
+            by_reason.setdefault(reason, set()).add(permission)
+    warnings = []
+    if missing:
+        handlers = ", ".join(sorted(missing))
+        warnings.append(
+            f"{label}: its Cloud Control calls invoke the CloudFormation {handlers} "
+            f"handler{'s' if len(missing) > 1 else ''}, which the provider's resource schema "
+            "does not define: the call fails unless that schema is out of date, and the "
+            "permissions it needs are unknown"
+        )
+    if by_reason:
+        listed = "; ".join(f"{', '.join(sorted(p))} ({r})" for r, p in sorted(by_reason.items()))
+        warnings.append(
+            f"{label}: its CloudFormation handlers also list {listed}; not included, so the "
+            "policy may be insufficient. Grant what the handlers need separately"
+        )
+    return warnings
 
 
 def _select_providers(providers: dict[str, Any], provider: str) -> list[str]:

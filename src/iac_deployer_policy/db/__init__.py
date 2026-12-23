@@ -3,6 +3,7 @@
 from iac_deployer_policy.db.connection import SchemaVersionError, connect, init_db
 from iac_deployer_policy.db.models import (
     LIFECYCLE_OPERATIONS,
+    MISSING_HANDLER,
     Operation,
     Permission,
     Phase,
@@ -18,6 +19,7 @@ from iac_deployer_policy.db.store import PermissionStore
 
 __all__ = [
     "LIFECYCLE_OPERATIONS",
+    "MISSING_HANDLER",
     "Operation",
     "Permission",
     "PermissionStore",

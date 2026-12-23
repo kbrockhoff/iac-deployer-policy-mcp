@@ -47,6 +47,7 @@ func TestCloudControlRegistrations(t *testing.T) {
 		got = append(got, rt.Kind+":"+rt.Name+":"+rt.Service)
 	}
 	want := []string{
+		"data_source:awscc_widget_gadgets:widget",
 		"data_source:awscc_widget_widget:widget",
 		"data_source:awscc_widget_widgets:widget",
 		"list:awscc_widget_widget:widget",
@@ -147,6 +148,24 @@ func TestCloudControlImmutableAndMissingSchema(t *testing.T) {
 		t.Errorf("gadget tag attribute %q", gadget.CloudFormation.TagAttribute)
 	}
 
+	if gadget.MissingHandlers != nil {
+		t.Errorf("gadget missing handlers: %v", gadget.MissingHandlers)
+	}
+
+	// A plural data source of a type without a list handler: noted, and reported as a
+	// missing handler instead of an invoked one.
+	gadgets := find(t, r, "data_source", "awscc_widget_gadgets")
+	assertCalls(t, gadgets, "read", "cloudcontrol.ListResources")
+	if len(gadgets.Unanalysed) != 1 || !strings.Contains(gadgets.Unanalysed[0], "has no list handler") {
+		t.Errorf("gadgets unanalysed: %v", gadgets.Unanalysed)
+	}
+	if len(gadgets.Handlers) != 0 {
+		t.Errorf("gadgets handlers: %v", gadgets.Handlers)
+	}
+	if !reflect.DeepEqual(gadgets.MissingHandlers, map[string][]string{"read": {"list"}}) {
+		t.Errorf("gadgets missing handlers: %v", gadgets.MissingHandlers)
+	}
+
 	orphan := find(t, r, "resource", "awscc_widget_orphan")
 	if len(orphan.Unanalysed) != 1 || !strings.Contains(orphan.Unanalysed[0], "AWS_Widget_Orphan.json") {
 		t.Errorf("orphan unanalysed: %v", orphan.Unanalysed)
@@ -203,5 +222,24 @@ func TestRealAwsccProvider(t *testing.T) {
 		if rt.CloudFormation == nil || rt.CloudFormation.TypeName == "" {
 			t.Errorf("%s %s: no CloudFormation type", rt.Kind, rt.Name)
 		}
+	}
+}
+
+func TestCloudControlMissingHandlerNotedOncePerOperation(t *testing.T) {
+	root, err := filepath.Abs("testdata/awsccprovider")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two calls (different conditions) reach Gadget's undefined list handler.
+	rt := &ResourceType{Operations: map[string][]Call{"read": {
+		{Package: cloudControlPackage, Operation: "ListResources"},
+		{Package: cloudControlPackage, Operation: "ListResources", Condition: "filter"},
+	}}}
+	New(root, nil).cloudFormation(registration{cfnType: "AWS::Widget::Gadget"}, rt)
+	if len(rt.Unanalysed) != 1 {
+		t.Errorf("unanalysed: %v", rt.Unanalysed)
+	}
+	if !reflect.DeepEqual(rt.MissingHandlers, map[string][]string{"read": {"list"}}) {
+		t.Errorf("missing handlers: %v", rt.MissingHandlers)
 	}
 }

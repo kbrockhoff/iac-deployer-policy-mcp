@@ -19,7 +19,7 @@ from typing import Any
 
 import yaml
 
-from iac_deployer_policy.db import Operation
+from iac_deployer_policy.db import MISSING_HANDLER, Operation
 from iac_deployer_policy.ingest.base import (
     CatalogService,
     PermissionSpec,
@@ -40,7 +40,9 @@ IGNORED = "ignored"
 class Overrides:
     """Curated corrections for handler permissions that are not catalog IAM actions
     (handler_overrides.yaml): renames to the authorizing actions, and permissions to
-    drop. Matching is case-insensitive; ignore entries may be patterns (evidently:*)."""
+    drop. Matching is case-insensitive; ignore entries may be patterns (evidently:*).
+    Also handlers the provider's bundled resource schemas lack but the CloudFormation
+    registry defines, by type and handler."""
 
     def __init__(self, data: Mapping[str, Any] | None = None) -> None:
         data = data or {}
@@ -51,6 +53,10 @@ class Overrides:
             pattern.lower(): reason
             for reason, patterns in (data.get("ignore") or {}).items()
             for pattern in patterns
+        }
+        self.handlers = {
+            type_name.lower(): {h: [str(a) for a in perms] for h, perms in handlers.items()}
+            for type_name, handlers in (data.get("handlers") or {}).items()
         }
 
     def ignored(self, action: str) -> str | None:
@@ -150,9 +156,14 @@ def parse_handler_permissions(
       tagging.permissions are conditional on the tag argument in create and update.
     - iam:PassRole is conditional on the resource's role arguments (role, *_role_arn, ...,
       possibly nested) when it has any, and scoped to their values.
+    - A handler an operation invokes that the bundled schema does not define (the
+      analyzer's missing_handlers) takes its permissions from the curated overrides'
+      handlers (medium confidence) while the bundled schema lacks it; otherwise it is
+      reported as skipped ('<handler> handler', MISSING_HANDLER).
     An action needed unconditionally by one handler is unconditional for the operation.
     """
-    catalog = _Catalog(services, curated_overrides() if overrides is None else overrides)
+    overrides = curated_overrides() if overrides is None else overrides
+    catalog = _Catalog(services, overrides)
     specs_by_type = {(rt.kind, rt.name): rt for rt in resource_types}
     # (permission as written, problem) -> CloudFormation types whose handlers list it
     problems: dict[tuple[str, str], set[str]] = {}
@@ -163,8 +174,27 @@ def parse_handler_permissions(
         kind, name = rt["kind"], rt["name"]
         cf = rt.get("cloudformation") or {}
         spec = specs_by_type.get((kind, name))
-        if spec is None or not cf.get("handlers"):
-            continue  # unknown types are reported by parse_sdk_calls; no schema: unanalysed
+        if spec is None:
+            continue  # unknown types are reported by parse_sdk_calls
+        defined = dict(cf.get("handlers") or {})
+        invoked = {op: list(hs) for op, hs in (rt.get("handlers") or {}).items()}
+        curated = overrides.handlers.get((cf.get("type_name") or "").lower(), {})
+        supplied: set[str] = set()
+        for op, missing in sorted((rt.get("missing_handlers") or {}).items()):
+            for handler in missing:
+                if handler not in defined and handler in curated:
+                    defined[handler] = curated[handler]
+                    supplied.add(handler)
+                if handler in defined:
+                    invoked.setdefault(op, []).append(handler)
+                else:
+                    skipped.add(
+                        SkippedPermissionSpec(
+                            name, Operation(op), f"{handler} handler", MISSING_HANDLER, kind
+                        )
+                    )
+        if not defined:
+            continue  # no schema or no handlers: unanalysed
         attributes = {a.path for a in spec.attributes}
         tag_attribute = cf.get("tag_attribute") or ""
         if tag_attribute not in attributes:
@@ -175,13 +205,13 @@ def parse_handler_permissions(
         role_condition = ",".join(sorted({r.split(".", 1)[0] for r in roles}))
         schema = cf.get("schema") or cf.get("type_name", "")
 
-        for op, handlers in sorted((rt.get("handlers") or {}).items()):
+        for op, handlers in sorted(invoked.items()):
             operation = Operation(op)
             # action -> {condition, ...} and action -> {handler: confidence}
             conditions: dict[str, set[str]] = {}
             origins: dict[str, dict[str, str]] = {}
             for handler in handlers:
-                for written in cf["handlers"].get(handler) or []:
+                for written in defined.get(handler) or []:
                     actions, problem, renamed = catalog.resolve(written)
                     if problem == IGNORED:
                         continue
@@ -191,7 +221,9 @@ def parse_handler_permissions(
                         )
                         skipped.add(SkippedPermissionSpec(name, operation, written, problem, kind))
                         continue
-                    confidence = "medium" if "*" in written or renamed else "high"
+                    confidence = (
+                        "medium" if "*" in written or renamed or handler in supplied else "high"
+                    )
                     for action in actions:
                         condition = ""
                         if (
@@ -211,6 +243,8 @@ def parse_handler_permissions(
                 condition = "" if "" in conds else ",".join(sorted(conds))
                 for handler, (confidence, original) in sorted(origins[action].items()):
                     detail = f"{schema}#handlers.{handler}"
+                    if handler in supplied:
+                        detail += " (curated: not in the bundled schema)"
                     if original:
                         detail += f" (listed as {original})"
                     specs.append(

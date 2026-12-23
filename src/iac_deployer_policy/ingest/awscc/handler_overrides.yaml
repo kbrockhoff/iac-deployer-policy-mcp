@@ -9,6 +9,13 @@
 # ignore: permissions that cannot be granted, by reason. They are dropped without a
 #   warning. Anything in neither list stays an ingest warning: review those, then add
 #   them here.
+# handlers: handlers that a resource schema bundled with the provider lacks but the
+#   CloudFormation registry defines, by CloudFormation type, with the permissions the
+#   registry schema lists (deppolicy-3r3). Used only while the bundled schema still
+#   lacks the handler. Without an entry, an operation reaching a missing handler is
+#   stored as a skipped permission ('<handler> handler'), which policies warn about.
+#   Check against the published schemas:
+#   https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip
 #
 # Whole-service grants (service:*) are never expanded and never listed here.
 
@@ -103,3 +110,16 @@ ignore:
   # S3 itself; mapping it to s3:PutObject would grant writes to every bucket.
   delivered by the service:
     - s3:REST.PUT.OBJECT
+
+handlers:
+  # awscc_stepfunctions_state_machines lists through Cloud Control; awscc 1.112.0 bundles
+  # a schema from before the list handler was added.
+  AWS::StepFunctions::StateMachine:
+    list: [states:ListStateMachines]
+  # awscc 1.112.0 bundles a schema without handlers. No update: without one in the
+  # bundled schema the provider replaces the resource instead.
+  AWS::CloudWatch::AnomalyDetector:
+    create: [cloudwatch:PutAnomalyDetector, cloudwatch:DescribeAnomalyDetectors]
+    read: [cloudwatch:DescribeAnomalyDetectors]
+    delete: [cloudwatch:DeleteAnomalyDetector, cloudwatch:DescribeAnomalyDetectors]
+    list: [cloudwatch:DescribeAnomalyDetectors]

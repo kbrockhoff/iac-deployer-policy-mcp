@@ -18,6 +18,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -214,20 +215,20 @@ func (a *Analyzer) cloudFormation(reg registration, rt *ResourceType) {
 
 	rt.Handlers = map[string][]string{}
 	for op, calls := range rt.Operations {
-		var handlers []string
+		var handlers, missing []string
 		for _, c := range calls {
 			if c.Package != cloudControlPackage {
 				continue
 			}
 			if h, ok := cloudControlHandlers[c.Operation]; ok {
 				if _, defined := s.Handlers[h]; !defined {
-					if h == "update" {
-						// Types without an update handler are immutable: the provider
-						// replaces them instead of updating.
-						continue
+					// Types without an update handler are immutable: the provider
+					// replaces them instead of updating.
+					if h != "update" && !slices.Contains(missing, h) {
+						rt.Unanalysed = append(rt.Unanalysed,
+							fmt.Sprintf("%s: %s has no %s handler in %s", op, reg.cfnType, h, loaded.path))
+						missing = append(missing, h)
 					}
-					rt.Unanalysed = append(rt.Unanalysed,
-						fmt.Sprintf("%s: %s has no %s handler in %s", op, reg.cfnType, h, loaded.path))
 					continue
 				}
 				handlers = append(handlers, h)
@@ -235,6 +236,12 @@ func (a *Analyzer) cloudFormation(reg registration, rt *ResourceType) {
 		}
 		if handlers = sortedUnique(handlers); len(handlers) > 0 {
 			rt.Handlers[op] = handlers
+		}
+		if missing = sortedUnique(missing); len(missing) > 0 {
+			if rt.MissingHandlers == nil {
+				rt.MissingHandlers = map[string][]string{}
+			}
+			rt.MissingHandlers[op] = missing
 		}
 	}
 }
