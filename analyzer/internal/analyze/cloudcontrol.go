@@ -18,6 +18,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -221,14 +222,13 @@ func (a *Analyzer) cloudFormation(reg registration, rt *ResourceType) {
 			}
 			if h, ok := cloudControlHandlers[c.Operation]; ok {
 				if _, defined := s.Handlers[h]; !defined {
-					if h == "update" {
-						// Types without an update handler are immutable: the provider
-						// replaces them instead of updating.
-						continue
+					// Types without an update handler are immutable: the provider
+					// replaces them instead of updating.
+					if h != "update" && !slices.Contains(missing, h) {
+						rt.Unanalysed = append(rt.Unanalysed,
+							fmt.Sprintf("%s: %s has no %s handler in %s", op, reg.cfnType, h, loaded.path))
+						missing = append(missing, h)
 					}
-					rt.Unanalysed = append(rt.Unanalysed,
-						fmt.Sprintf("%s: %s has no %s handler in %s", op, reg.cfnType, h, loaded.path))
-					missing = append(missing, h)
 					continue
 				}
 				handlers = append(handlers, h)

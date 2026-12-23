@@ -224,3 +224,22 @@ func TestRealAwsccProvider(t *testing.T) {
 		}
 	}
 }
+
+func TestCloudControlMissingHandlerNotedOncePerOperation(t *testing.T) {
+	root, err := filepath.Abs("testdata/awsccprovider")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two calls (different conditions) reach Gadget's undefined list handler.
+	rt := &ResourceType{Operations: map[string][]Call{"read": {
+		{Package: cloudControlPackage, Operation: "ListResources"},
+		{Package: cloudControlPackage, Operation: "ListResources", Condition: "filter"},
+	}}}
+	New(root, nil).cloudFormation(registration{cfnType: "AWS::Widget::Gadget"}, rt)
+	if len(rt.Unanalysed) != 1 {
+		t.Errorf("unanalysed: %v", rt.Unanalysed)
+	}
+	if !reflect.DeepEqual(rt.MissingHandlers, map[string][]string{"read": {"list"}}) {
+		t.Errorf("missing handlers: %v", rt.MissingHandlers)
+	}
+}

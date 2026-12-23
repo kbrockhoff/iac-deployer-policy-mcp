@@ -55,7 +55,7 @@ class Overrides:
             for pattern in patterns
         }
         self.handlers = {
-            type_name: {h: [str(a) for a in perms] for h, perms in handlers.items()}
+            type_name.lower(): {h: [str(a) for a in perms] for h, perms in handlers.items()}
             for type_name, handlers in (data.get("handlers") or {}).items()
         }
 
@@ -178,7 +178,7 @@ def parse_handler_permissions(
             continue  # unknown types are reported by parse_sdk_calls
         defined = dict(cf.get("handlers") or {})
         invoked = {op: list(hs) for op, hs in (rt.get("handlers") or {}).items()}
-        curated = overrides.handlers.get(cf.get("type_name") or "", {})
+        curated = overrides.handlers.get((cf.get("type_name") or "").lower(), {})
         supplied: set[str] = set()
         for op, missing in sorted((rt.get("missing_handlers") or {}).items()):
             for handler in missing:

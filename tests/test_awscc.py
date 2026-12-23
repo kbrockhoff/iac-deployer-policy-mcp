@@ -401,7 +401,8 @@ def test_missing_handler_is_reported_as_skipped():
 def test_curated_handler_supplies_a_missing_handler():
     from iac_deployer_policy.ingest.awscc.handlers import Overrides
 
-    overrides = Overrides({"handlers": {"AWS::Widget::Gadget": {"list": ["widget:ListWidgets"]}}})
+    # Type names match case-insensitively.
+    overrides = Overrides({"handlers": {"aws::widget::GADGET": {"list": ["widget:ListWidgets"]}}})
     specs, warnings, skipped = _parse_gadgets(overrides, handlers={"read": ["widget:GetWidget"]})
     assert not skipped and not warnings
     _, origins = _by(specs, "data_source", "awscc_widget_gadgets")
@@ -463,12 +464,12 @@ def test_shipped_overrides_are_well_formed():
         assert targets and all(":" in t and "*" not in t for t in targets), written
         assert not written.endswith(":*"), "whole-service grants are never curated"
     assert not set(overrides.renames) & set(overrides.ignore)
-    assert overrides.handlers["AWS::StepFunctions::StateMachine"]["list"] == [
+    assert overrides.handlers["aws::stepfunctions::statemachine"]["list"] == [
         "states:ListStateMachines"
     ]
     handlers = {"create", "read", "update", "delete", "list"}
     for type_name, by_handler in overrides.handlers.items():
-        assert type_name.count("::") == 2, type_name
+        assert type_name.count("::") == 2 and type_name == type_name.lower(), type_name
         for handler, permissions in by_handler.items():
             assert handler in handlers and permissions, (type_name, handler)
             assert all(":" in p and "*" not in p for p in permissions), (type_name, handler)
