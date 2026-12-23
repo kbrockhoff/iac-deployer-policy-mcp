@@ -130,6 +130,10 @@ The SQLite database path comes from `--db`, else `$DEPPOLICY_DB`, else
   `ingest/awscc/handler_overrides.yaml` (renames to the authorizing IAM actions, medium
   confidence, detail "listed as ..."; or silently ignored, e.g. retired services). Check
   rename targets with `DEPPOLICY_DB_CHECK=<db> uv run pytest tests/test_awscc.py`.
+  Handlers an operation invokes that the bundled resource schema lacks (the analyzer's
+  `missing_handlers`) come from the same file's `handlers` section (stale bundled
+  schemas, checked against the CloudFormation registry), or are stored as skipped
+  `<handler> handler` (reason `MISSING_HANDLER`), which policies warn about separately.
   The skipped ones are stored per resource type and operation (`skipped_permissions`,
   latest release only, like attributes): `generate_policy` / `check_policy_coverage`
   warn about them for the phases generated, and `get_resource_permissions` lists them. Tagging actions in

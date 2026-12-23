@@ -161,3 +161,10 @@ def parse_type_label(label: str) -> tuple[str, str]:
         if label.startswith(prefix):
             return kind, label.removeprefix(prefix)
     return "resource", label
+
+
+MISSING_HANDLER = "the resource schema defines no such handler"
+"""Skipped-permission reason for a CloudFormation handler an awscc operation invokes that
+the provider's bundled resource schema lacks (stored as permission '<handler> handler'):
+Cloud Control cannot run it, so the call fails unless the bundled schema is out of date,
+and the permissions it needs are unknown."""

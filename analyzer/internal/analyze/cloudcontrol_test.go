@@ -47,6 +47,7 @@ func TestCloudControlRegistrations(t *testing.T) {
 		got = append(got, rt.Kind+":"+rt.Name+":"+rt.Service)
 	}
 	want := []string{
+		"data_source:awscc_widget_gadgets:widget",
 		"data_source:awscc_widget_widget:widget",
 		"data_source:awscc_widget_widgets:widget",
 		"list:awscc_widget_widget:widget",
@@ -145,6 +146,24 @@ func TestCloudControlImmutableAndMissingSchema(t *testing.T) {
 	// The path-aware name map's top-level entry names the tag argument.
 	if gadget.CloudFormation.TagAttribute != "gadget_tags" {
 		t.Errorf("gadget tag attribute %q", gadget.CloudFormation.TagAttribute)
+	}
+
+	if gadget.MissingHandlers != nil {
+		t.Errorf("gadget missing handlers: %v", gadget.MissingHandlers)
+	}
+
+	// A plural data source of a type without a list handler: noted, and reported as a
+	// missing handler instead of an invoked one.
+	gadgets := find(t, r, "data_source", "awscc_widget_gadgets")
+	assertCalls(t, gadgets, "read", "cloudcontrol.ListResources")
+	if len(gadgets.Unanalysed) != 1 || !strings.Contains(gadgets.Unanalysed[0], "has no list handler") {
+		t.Errorf("gadgets unanalysed: %v", gadgets.Unanalysed)
+	}
+	if len(gadgets.Handlers) != 0 {
+		t.Errorf("gadgets handlers: %v", gadgets.Handlers)
+	}
+	if !reflect.DeepEqual(gadgets.MissingHandlers, map[string][]string{"read": {"list"}}) {
+		t.Errorf("gadgets missing handlers: %v", gadgets.MissingHandlers)
 	}
 
 	orphan := find(t, r, "resource", "awscc_widget_orphan")

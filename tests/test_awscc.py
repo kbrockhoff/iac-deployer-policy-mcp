@@ -355,6 +355,103 @@ def test_curated_overrides_rename_and_ignore():
     )
 
 
+GADGETS = ResourceTypeSpec("awscc_widget_gadgets", "data_source", (_attr("ids", computed=True),))
+
+
+def _gadgets(**cloudformation):
+    """A plural data source whose type's bundled schema has no list handler."""
+    return {
+        "kind": "data_source",
+        "name": "awscc_widget_gadgets",
+        "service": "widget",
+        "framework": "framework",
+        "operations": {"read": [_call("ListResources")]},
+        "unanalysed": ["read: AWS::Widget::Gadget has no list handler in ..."],
+        "cloudformation": {
+            "type_name": "AWS::Widget::Gadget",
+            "schema": "internal/service/cloudformation/schemas/AWS_Widget_Gadget.json",
+            **cloudformation,
+        },
+        "missing_handlers": {"read": ["list"]},
+    }
+
+
+def _parse_gadgets(overrides=None, **cloudformation):
+    from iac_deployer_policy.ingest.awscc.handlers import Overrides
+
+    document = {**DOCUMENT, "resource_types": [_gadgets(**cloudformation)]}
+    return parse_handler_permissions(
+        document, (*RESOURCE_TYPES, GADGETS), CATALOG.services, overrides or Overrides()
+    )
+
+
+def test_missing_handler_is_reported_as_skipped():
+    from iac_deployer_policy.db import MISSING_HANDLER
+
+    # Also when the schema defines no handlers at all.
+    for cloudformation in ({"handlers": {"read": ["widget:GetWidget"]}}, {}):
+        specs, warnings, skipped = _parse_gadgets(**cloudformation)
+        assert specs == ()
+        assert warnings == ()  # the analyzer's unanalysed note is the ingest warning
+        assert [
+            (s.kind, s.resource_type, str(s.operation), s.permission, s.reason) for s in skipped
+        ] == [("data_source", "awscc_widget_gadgets", "read", "list handler", MISSING_HANDLER)]
+
+
+def test_curated_handler_supplies_a_missing_handler():
+    from iac_deployer_policy.ingest.awscc.handlers import Overrides
+
+    overrides = Overrides({"handlers": {"AWS::Widget::Gadget": {"list": ["widget:ListWidgets"]}}})
+    specs, warnings, skipped = _parse_gadgets(overrides, handlers={"read": ["widget:GetWidget"]})
+    assert not skipped and not warnings
+    _, origins = _by(specs, "data_source", "awscc_widget_gadgets")
+    assert origins == {
+        ("read", "widget:ListWidgets"): {
+            ("handlers.list (curated: not in the bundled schema)", "medium")
+        }
+    }
+    # Curated handler permissions go through the catalog like the schema's own.
+    bad = Overrides({"handlers": {"AWS::Widget::Gadget": {"list": ["widget:Nope"]}}})
+    _, warnings, skipped = _parse_gadgets(bad)
+    assert [(s.permission, s.reason) for s in skipped] == [
+        ("widget:Nope", "not in the action catalog")
+    ]
+
+
+def test_bundled_handler_wins_over_the_curated_one():
+    from iac_deployer_policy.ingest.awscc.handlers import Overrides
+
+    overrides = Overrides({"handlers": {"AWS::Widget::Gadget": {"list": ["widget:ListWidgets"]}}})
+    document = {
+        **DOCUMENT,
+        "resource_types": [
+            {
+                **_gadgets(handlers={"list": ["widget:GetWidget"]}),
+                "missing_handlers": None,
+                "handlers": {"read": ["list"]},
+            }
+        ],
+    }
+    specs, _, _ = parse_handler_permissions(
+        document, (*RESOURCE_TYPES, GADGETS), CATALOG.services, overrides
+    )
+    _, origins = _by(specs, "data_source", "awscc_widget_gadgets")
+    assert origins == {("read", "widget:GetWidget"): {("handlers.list", "high")}}
+
+
+def test_generate_policy_warns_about_a_missing_handler(empty_store, adapter, monkeypatch):
+    monkeypatch.setattr(awscc, "parse_schema", lambda schema, source: (*RESOURCE_TYPES, GADGETS))
+    document = {**DOCUMENT, "resource_types": [*DOCUMENT["resource_types"], _gadgets()]}
+    monkeypatch.setattr(awscc, "analyzer_output", lambda *a, **k: document)
+    ingest(empty_store, adapter)
+    result = generate_policy(empty_store, resource_types=["data.awscc_widget_gadgets"])
+    assert [w for w in result["warnings"] if w.startswith("data.awscc_widget_gadgets:")] == [
+        "data.awscc_widget_gadgets: its Cloud Control calls invoke the CloudFormation list "
+        "handler, which the provider's resource schema does not define: the call fails unless "
+        "that schema is out of date, and the permissions it needs are unknown"
+    ]
+
+
 def test_shipped_overrides_are_well_formed():
     from iac_deployer_policy.ingest.awscc.handlers import curated_overrides
 
@@ -366,6 +463,15 @@ def test_shipped_overrides_are_well_formed():
         assert targets and all(":" in t and "*" not in t for t in targets), written
         assert not written.endswith(":*"), "whole-service grants are never curated"
     assert not set(overrides.renames) & set(overrides.ignore)
+    assert overrides.handlers["AWS::StepFunctions::StateMachine"]["list"] == [
+        "states:ListStateMachines"
+    ]
+    handlers = {"create", "read", "update", "delete", "list"}
+    for type_name, by_handler in overrides.handlers.items():
+        assert type_name.count("::") == 2, type_name
+        for handler, permissions in by_handler.items():
+            assert handler in handlers and permissions, (type_name, handler)
+            assert all(":" in p and "*" not in p for p in permissions), (type_name, handler)
 
 
 def test_shipped_override_targets_are_in_the_catalog():
@@ -387,6 +493,13 @@ def test_shipped_override_targets_are_in_the_catalog():
         if t.lower() not in actions
     }
     assert not missing
+    curated = {
+        p
+        for by_handler in curated_overrides().handlers.values()
+        for permissions in by_handler.values()
+        for p in permissions
+    }
+    assert not {p for p in curated if p.lower() not in actions}
     already = {w for w in curated_overrides().renames if w in actions}
     assert not already, "renamed permissions that are catalog actions are never renamed"
 

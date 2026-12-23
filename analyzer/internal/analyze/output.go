@@ -40,6 +40,11 @@ type ResourceType struct {
 	// IAM actions in those handlers' permissions (Cloud Control runs the handlers with
 	// the caller's credentials unless the provider passes a role).
 	Handlers map[string][]string `json:"handlers,omitempty"`
+	// MissingHandlers maps an operation to the handlers its Cloud Control calls invoke
+	// but the resource schema does not define (except update, which the provider
+	// replaces instead): the call fails unless the schema bundled with the provider is
+	// out of date, and the permissions it needs are unknown.
+	MissingHandlers map[string][]string `json:"missing_handlers,omitempty"`
 }
 
 // CloudFormation is the CloudFormation resource type a Cloud Control registration manages,

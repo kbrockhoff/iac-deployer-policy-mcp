@@ -178,6 +178,13 @@ The same pipeline covers both layers:
   warnings. They are also stored per resource type and operation (latest release only),
   so policies and coverage checks for those types warn that the handlers list
   permissions the policy leaves out.
+- **Missing handlers**: an operation can invoke a handler that the resource schema
+  bundled with the provider does not define (e.g. a plural data source's `list` for a
+  type without one). When the bundled schema is out of date and the CloudFormation
+  registry defines the handler, the curated `handlers` section of the override list
+  supplies its permissions (medium confidence). Otherwise the handler is stored as
+  skipped, and policies warn that the call fails unless the schema is out of date and
+  that its permissions are unknown.
 - **Precision rules** (the schemas list handler permissions without conditions):
   - Tagging actions (catalog access level `Tagging`) that the schema lists under
     `tagging.permissions` are conditional on the tag argument (from
