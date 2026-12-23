@@ -1,0 +1,17 @@
+does the analyzer extract permissions needed for all data types as well as resource types
+
+---
+
+fetch the latest database and check awscc data sources
+
+---
+
+yes, file the beads issue
+
+---
+
+work on deppolicy-3r3
+
+---
+
+yes, commit it
